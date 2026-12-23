@@ -1,0 +1,284 @@
+﻿<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>App Đề nghị Cấp khí — DDC GAS CONTROL</title>
+  <link rel="icon" type="image/png" href="./logo-daidung.png" />
+  <link rel="stylesheet" href="./styles.css" />
+  <style>
+    .gas-choice-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .gas-choice {
+      border: 2px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      cursor: pointer;
+      background: #ffffff;
+      transition: all 0.15s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .gas-choice:hover {
+      border-color: var(--ddc-red);
+    }
+    .gas-choice.selected {
+      border-color: var(--ddc-red);
+      background: var(--ddc-red-soft);
+      box-shadow: 0 0 0 3px rgba(163, 18, 30, 0.12);
+    }
+    .gas-choice-name {
+      font-weight: 700;
+      font-size: 14.5px;
+      color: var(--text-main);
+    }
+    .gas-choice-meta {
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+    .qty-stepper {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .qty-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: #ffffff;
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--text-main);
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .qty-btn:hover {
+      background: var(--bg-subtle);
+      border-color: var(--ddc-red);
+      color: var(--ddc-red);
+    }
+    .qty-input {
+      text-align: center;
+      font-size: 20px;
+      font-weight: 800;
+      height: 44px;
+    }
+    .quick-qty {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+    .quick-qty button {
+      border: 1px solid var(--border-strong);
+      background: var(--bg-subtle);
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      color: var(--text-secondary);
+    }
+    .quick-qty button:hover {
+      border-color: var(--ddc-red);
+      color: var(--ddc-red);
+      background: #ffffff;
+    }
+    .req-item {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 13px 15px;
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .req-item + .req-item {
+      margin-top: 10px;
+    }
+    .req-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .req-item-main {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+    .req-item-sub {
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+    details.extra-box {
+      border: 1px dashed var(--border-strong);
+      border-radius: 10px;
+      padding: 10px 12px;
+      background: var(--bg-subtle);
+    }
+    details.extra-box summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .success-banner {
+      background: var(--ok-bg);
+      border: 1px solid var(--ok-border);
+      color: #065f46;
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 16px;
+      display: none;
+    }
+    @media (max-width: 520px) {
+      .gas-choice-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="ddc-header">
+    <div class="ddc-header-inner">
+      <a class="ddc-brand" href="./">
+        <div class="ddc-logo"><img src="./logo-daidung.png" alt="Đại Dũng Logo" /></div>
+        <div>
+          <div class="ddc-brand-title">APP ĐỀ NGHỊ CẤP KHÍ</div>
+          <div class="ddc-brand-sub">ĐẠI DŨNG SHIPYARD · VŨNG TÀU</div>
+        </div>
+      </a>
+      <div class="ddc-header-actions">
+        <span class="badge badge-neutral" style="background:rgba(255,255,255,0.16);color:#fff;border-color:rgba(255,255,255,0.28);">Cổng Yêu Cầu Sản Xuất</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container-narrow">
+    <div id="success-banner" class="success-banner"></div>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h1 class="card-title" style="font-size: 18px;">Gửi yêu cầu cấp khí</h1>
+          <p class="card-sub">Điền đầy đủ 4 thông tin bên dưới để kho khí duyệt và xuất cấp nhanh.</p>
+        </div>
+        <span id="sync-badge" class="badge badge-neutral">Đang tải...</span>
+      </div>
+
+      <form id="request-form" autocomplete="off">
+        <div class="form-grid">
+          <!-- 1. Tên -->
+          <div class="form-group full">
+            <label class="form-label" for="req-name">
+              1. Tên người đề nghị / người nhận khí <span class="req-star">*</span>
+            </label>
+            <input
+              id="req-name"
+              type="text"
+              class="form-control"
+              placeholder="VD: Nguyễn Văn Hùng"
+              required
+            />
+          </div>
+
+          <!-- 2. Bộ phận -->
+          <div class="form-group full">
+            <label class="form-label" for="req-dept">
+              2. Bộ phận <span class="req-star">*</span>
+            </label>
+            <select id="req-dept" class="form-control" required></select>
+            <input
+              id="req-dept-custom"
+              type="text"
+              class="form-control mt-2"
+              placeholder="Nhập tên bộ phận khác..."
+              style="display: none;"
+            />
+          </div>
+
+          <!-- 3. Loại khí -->
+          <div class="form-group full">
+            <label class="form-label">
+              3. Loại khí <span class="req-star">*</span>
+            </label>
+            <div id="gas-choice-grid" class="gas-choice-grid"></div>
+            <input type="hidden" id="req-gas-id" required />
+          </div>
+
+          <!-- 4. Số lượng -->
+          <div class="form-group full">
+            <label class="form-label" for="req-qty">
+              4. Số lượng đề nghị <span class="req-star">*</span>
+            </label>
+            <div class="qty-stepper">
+              <button type="button" class="qty-btn" id="qty-minus" aria-label="Giảm">−</button>
+              <input
+                id="req-qty"
+                type="number"
+                min="1"
+                max="500"
+                value="1"
+                class="form-control qty-input tabular"
+                required
+              />
+              <button type="button" class="qty-btn" id="qty-plus" aria-label="Tăng">+</button>
+            </div>
+            <div class="quick-qty">
+              <button type="button" data-qty="1">1</button>
+              <button type="button" data-qty="2">2</button>
+              <button type="button" data-qty="5">5</button>
+              <button type="button" data-qty="10">10</button>
+              <button type="button" data-qty="20">20</button>
+            </div>
+          </div>
+
+          <!-- Thông tin bổ sung tùy chọn -->
+          <div class="form-group full">
+            <details class="extra-box">
+              <summary>Thông tin bổ sung (không bắt buộc): Vỏ rỗng trả kèm &amp; Ghi chú</summary>
+              <div class="form-grid mt-3">
+                <div class="form-group">
+                  <label class="form-label" for="req-empty">Số vỏ rỗng trả kèm</label>
+                  <input id="req-empty" type="number" min="0" value="0" class="form-control tabular" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="req-note">Ghi chú / Khu vực cấp</label>
+                  <input id="req-note" type="text" class="form-control" placeholder="VD: Xưởng 1, Block 204..." />
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <div class="mt-4">
+          <button type="submit" id="btn-submit" class="btn btn-primary btn-lg btn-block">
+            Gửi yêu cầu cấp khí
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card mt-4">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Trạng thái đề nghị gần đây</h2>
+          <p class="card-sub">Tự động cập nhật khi kho bấm duyệt (cấp) trên App Quản lý.</p>
+        </div>
+        <button type="button" id="btn-refresh" class="btn btn-outline btn-sm">Làm mới</button>
+      </div>
+      <div id="recent-requests"></div>
+    </section>
+  </main>
+
+  <script src="./store.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
