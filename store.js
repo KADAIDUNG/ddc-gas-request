@@ -476,6 +476,29 @@
     return base;
   }
 
+  function mergeTransactionsSafe(serverArr, localArr) {
+    const merged = mergeById(serverArr, localArr);
+    const seenSourceKey = new Set();
+    const result = [];
+    // Server transactions take priority for sourceRequestId deduplication
+    const ordered = [
+      ...(Array.isArray(serverArr) ? serverArr : []),
+      ...merged
+    ];
+    const seenId = new Set();
+    for (const tx of ordered) {
+      if (!tx || tx.id == null || seenId.has(tx.id)) continue;
+      if (tx.sourceRequestId) {
+        const srcKey = `${tx.sourceRequestId}::${tx.gasId || ''}::${tx.type || ''}`;
+        if (seenSourceKey.has(srcKey)) continue;
+        seenSourceKey.add(srcKey);
+      }
+      seenId.add(tx.id);
+      result.push(tx);
+    }
+    return result;
+  }
+
   function mergeStates(serverState, localState, reason = 'update') {
     const isExplicitConfigUpdate = reason === 'zalo_config' || reason === 'test_zalo' || reason === 'reset';
     const isExplicitCatalogUpdate = reason === 'catalog' || reason === 'reset';
@@ -487,8 +510,9 @@
         ? localState.departments
         : Array.from(new Set([...(serverState.departments || []), ...(localState.departments || [])])),
       requests: mergeById(serverState.requests, localState.requests),
-      transactions: mergeById(serverState.transactions, localState.transactions),
+      transactions: mergeTransactionsSafe(serverState.transactions, localState.transactions),
       zaloLogs: mergeById(serverState.zaloLogs, localState.zaloLogs).slice(0, 60),
+      auditLogs: mergeById(serverState.auditLogs, localState.auditLogs).slice(0, 200),
       physicalCounts: mergePhysicalCounts(serverState.physicalCounts, localState.physicalCounts),
       zaloConfig: isExplicitConfigUpdate
         ? { ...(serverState.zaloConfig || {}), ...(localState.zaloConfig || {}) }
@@ -665,13 +689,15 @@
     return { ok: false, status: res.status, error: body.error };
   }
 
-  async function saveDB(state, reason = 'update') {
+  async function saveDB(state, reason = 'update', options = {}) {
     const sheetsUrl = getSheetsUrl();
     const expectedRevision = Number.isFinite(Number(state.revision)) ? Number(state.revision) : 0;
     state.revision = expectedRevision + 1;
     state.updatedAt = new Date().toISOString();
-    saveLocal(state);
-    broadcastUpdate(reason);
+    if (!options.noMergeOnConflict) {
+      saveLocal(state);
+      broadcastUpdate(reason);
+    }
 
     try {
       const firstTry = await postStoreWithRevision(state, expectedRevision);
@@ -680,8 +706,9 @@
         hasSyncedWithServer = true;
         if (Number.isFinite(firstTry.revision)) {
           state.revision = firstTry.revision;
-          saveLocal(state);
         }
+        saveLocal(state);
+        broadcastUpdate(reason);
         return { ok: true, serverConnected: true, storageMode: sheetsUrl ? 'sheets' : 'server' };
       }
 
@@ -697,6 +724,21 @@
               serverState = await reloadRes.json().catch(() => null);
             }
           }
+        }
+        if (options.noMergeOnConflict) {
+          if (isValidState(serverState)) {
+            normalizeState(serverState);
+            saveLocal(serverState);
+            broadcastUpdate('conflict_reload');
+          }
+          return {
+            ok: false,
+            conflict: true,
+            serverState: isValidState(serverState) ? serverState : null,
+            serverConnected: true,
+            storageMode: sheetsUrl ? 'sheets' : 'server',
+            error: 'Dữ liệu vừa được thủ kho khác cập nhật cùng lúc.'
+          };
         }
         if (isValidState(serverState)) {
           normalizeState(serverState);
