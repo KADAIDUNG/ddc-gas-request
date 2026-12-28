@@ -874,18 +874,56 @@
     };
   }
 
-  function buildZaloMessage({ requesterName, department, gasName, unit, quantity, emptyReturn, txId, requestId, timeStr, dateStr }) {
+  function buildZaloMessage({
+    requestType,
+    requesterName,
+    phone,
+    department,
+    gasName,
+    unit,
+    quantity,
+    emptyReturn,
+    exchangeLabel,
+    hasVoucher,
+    voucherNo,
+    supplierItems,
+    txId,
+    requestId,
+    timeStr,
+    dateStr
+  }) {
+    if (requestType === 'supplier' && Array.isArray(supplierItems) && supplierItems.length) {
+      const lines = [
+        `🚚 [THÔNG BÁO NHẬP KHÍ NCC — DDC GAS CONTROL]`,
+        `✅ Đã duyệt nhập kho từ Nhà cung cấp`,
+        `────────────────────`,
+        `🏢 Nhà cung cấp: ${department}`,
+        `👤 Người giao/nhận: ${requesterName}${phone ? ` (${phone})` : ''}`
+      ];
+      for (const it of supplierItems) {
+        lines.push(`• ${it.gasName}: Nhập +${it.inQty} ${it.unit || 'chai'} đầy | Trả ${it.emptyReturn} vỏ`);
+      }
+      lines.push(`🔖 Mã phiếu: ${txId || '-'} (Đề nghị: ${requestId || '-'})`);
+      lines.push(`🕒 Thời gian: ${timeStr || nowTimeHM()} · ${dateStr || formatDateVN(todayISO())}`);
+      return lines.join('\n');
+    }
+
     const lines = [
-      `📢 [THÔNG BÁO CẤP KHÍ — DDC GAS CONTROL]`,
-      `✅ Đã duyệt & xuất kho thành công`,
+      `📢 [THÔNG BÁO ĐỔI / CẤP KHÍ — DDC GAS CONTROL]`,
+      `✅ Đã duyệt${exchangeLabel ? ` · ${exchangeLabel}` : ''}`,
       `────────────────────`,
-      `👤 Người nhận khí: ${requesterName}`,
+      `👤 Người đổi khí: ${requesterName}${phone ? ` (${phone})` : ''}`,
       `🏭 Bộ phận: ${department}`,
       `🧯 Loại khí: ${gasName}`,
-      `📦 Số lượng cấp: ${quantity} ${unit || 'chai'}`
+      `📦 Lấy khí mới: ${safeNum(quantity)} ${unit || 'chai'}`
     ];
     if (safeNum(emptyReturn) > 0) {
-      lines.push(`♻️ Vỏ rỗng trả kèm: ${emptyReturn} vỏ`);
+      lines.push(`♻️ Trả vỏ rỗng: ${emptyReturn} vỏ`);
+    }
+    if (hasVoucher === true) {
+      lines.push(`📄 Phiếu yêu cầu: Đã có${voucherNo ? ` (${voucherNo})` : ''}`);
+    } else if (hasVoucher === false) {
+      lines.push(`📄 Phiếu yêu cầu: Chưa có (nợ phiếu)`);
     }
     lines.push(`🔖 Mã phiếu: ${txId || '-'} (Đề nghị: ${requestId || '-'})`);
     lines.push(`🕒 Thời gian: ${timeStr || nowTimeHM()} · ${dateStr || formatDateVN(todayISO())}`);

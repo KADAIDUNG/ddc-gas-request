@@ -7,6 +7,32 @@
   <link rel="icon" type="image/png" href="./logo-daidung.png" />
   <link rel="stylesheet" href="./styles.css" />
   <style>
+    .mode-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin-bottom: 16px;
+      background: #e2e8f0;
+      padding: 5px;
+      border-radius: 12px;
+    }
+    .mode-tab {
+      border: none;
+      background: transparent;
+      border-radius: 9px;
+      padding: 10px 12px;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: all 0.15s ease;
+      font-family: inherit;
+    }
+    .mode-tab.active {
+      background: #ffffff;
+      color: var(--ddc-red);
+      box-shadow: var(--shadow-sm);
+    }
     .gas-choice-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -15,82 +41,163 @@
     .gas-choice {
       border: 2px solid var(--border);
       border-radius: 12px;
-      padding: 12px 14px;
+      padding: 11px 13px;
       cursor: pointer;
       background: #ffffff;
       transition: all 0.15s ease;
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 3px;
     }
-    .gas-choice:hover {
-      border-color: var(--ddc-red);
-    }
+    .gas-choice:hover { border-color: var(--ddc-red); }
     .gas-choice.selected {
       border-color: var(--ddc-red);
       background: var(--ddc-red-soft);
       box-shadow: 0 0 0 3px rgba(163, 18, 30, 0.12);
     }
-    .gas-choice-name {
-      font-weight: 700;
-      font-size: 14.5px;
-      color: var(--text-main);
-    }
-    .gas-choice-meta {
-      font-size: 12.5px;
-      color: var(--text-muted);
-    }
-    .qty-stepper {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
+    .gas-choice-name { font-weight: 700; font-size: 14px; color: var(--text-main); }
+    .gas-choice-meta { font-size: 12px; color: var(--text-muted); }
+
+    .qty-stepper { display: flex; align-items: center; gap: 8px; }
     .qty-btn {
-      width: 44px;
-      height: 44px;
+      width: 42px; height: 42px;
       border-radius: 10px;
       border: 1px solid var(--border-strong);
       background: #ffffff;
-      font-size: 22px;
-      font-weight: 700;
+      font-size: 20px; font-weight: 700;
       color: var(--text-main);
-      cursor: pointer;
-      display: grid;
-      place-items: center;
-      flex-shrink: 0;
+      cursor: pointer; display: grid; place-items: center; flex-shrink: 0;
     }
-    .qty-btn:hover {
-      background: var(--bg-subtle);
-      border-color: var(--ddc-red);
-      color: var(--ddc-red);
-    }
-    .qty-input {
-      text-align: center;
-      font-size: 20px;
-      font-weight: 800;
-      height: 44px;
-    }
-    .quick-qty {
-      display: flex;
-      gap: 6px;
-      margin-top: 8px;
-      flex-wrap: wrap;
-    }
+    .qty-btn:hover { background: var(--bg-subtle); border-color: var(--ddc-red); color: var(--ddc-red); }
+    .qty-input { text-align: center; font-size: 18px; font-weight: 800; height: 42px; }
+    .quick-qty { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
     .quick-qty button {
       border: 1px solid var(--border-strong);
       background: var(--bg-subtle);
       border-radius: 999px;
-      padding: 4px 12px;
-      font-size: 12.5px;
-      font-weight: 600;
+      padding: 3px 11px;
+      font-size: 12px; font-weight: 600;
+      cursor: pointer; color: var(--text-secondary);
+    }
+    .quick-qty button:hover { border-color: var(--ddc-red); color: var(--ddc-red); background: #fff; }
+
+    /* Auto-detection banner */
+    .detect-box {
+      border-radius: 12px;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 13.5px;
+    }
+    .detect-box.type-exchange { background: #ecfdf5; border-color: #6ee7b7; color: #065f46; }
+    .detect-box.type-mismatch { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
+    .detect-box.type-new-only { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
+    .detect-box.type-return-only { background: #eff6ff; border-color: #93c5fd; color: #1e40af; }
+
+    /* Voucher toggle */
+    .voucher-radio-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+    .voucher-option {
+      border: 2px solid var(--border);
+      border-radius: 11px;
+      padding: 11px 12px;
       cursor: pointer;
-      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13.5px;
+      font-weight: 600;
+      background: #fff;
+      transition: all 0.15s;
     }
-    .quick-qty button:hover {
+    .voucher-option.selected {
       border-color: var(--ddc-red);
-      color: var(--ddc-red);
-      background: #ffffff;
+      background: var(--ddc-red-soft);
+      color: var(--ddc-red-dark);
     }
+    .voucher-option input { accent-color: var(--ddc-red); }
+
+    /* Supplier multi-gas rows */
+    .supplier-item-row {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      background: var(--bg-subtle);
+      display: grid;
+      grid-template-columns: 1.5fr 1fr 1fr auto;
+      gap: 10px;
+      align-items: end;
+    }
+    .supplier-item-row + .supplier-item-row { margin-top: 10px; }
+
+    /* Camera / Evidence photos */
+    .photo-upload-box {
+      border: 2px dashed var(--border-strong);
+      border-radius: 12px;
+      padding: 14px;
+      background: var(--bg-subtle);
+      text-align: center;
+    }
+    .photo-preview-grid {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+      justify-content: flex-start;
+    }
+    .photo-thumb {
+      position: relative;
+      width: 84px;
+      height: 84px;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--border-strong);
+      background: #fff;
+    }
+    .photo-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      cursor: pointer;
+    }
+    .photo-thumb .remove-photo {
+      position: absolute;
+      top: 3px; right: 3px;
+      width: 22px; height: 22px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(15, 23, 42, 0.78);
+      color: #fff;
+      font-size: 13px; font-weight: 700;
+      cursor: pointer;
+      display: grid; place-items: center;
+    }
+
+    /* Reconciliation summary */
+    .recon-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .recon-tile {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 8px;
+      text-align: center;
+    }
+    .recon-label { font-size: 11.5px; color: var(--text-muted); font-weight: 600; }
+    .recon-val { font-size: 18px; font-weight: 800; color: var(--text-main); margin-top: 2px; }
+
     .req-item {
       border: 1px solid var(--border);
       border-radius: 12px;
@@ -100,37 +207,11 @@
       flex-direction: column;
       gap: 6px;
     }
-    .req-item + .req-item {
-      margin-top: 10px;
-    }
-    .req-item-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .req-item-main {
-      font-size: 14px;
-      font-weight: 700;
-      color: var(--text-main);
-    }
-    .req-item-sub {
-      font-size: 12.5px;
-      color: var(--text-muted);
-    }
-    details.extra-box {
-      border: 1px dashed var(--border-strong);
-      border-radius: 10px;
-      padding: 10px 12px;
-      background: var(--bg-subtle);
-    }
-    details.extra-box summary {
-      cursor: pointer;
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text-secondary);
-    }
+    .req-item + .req-item { margin-top: 10px; }
+    .req-item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .req-item-main { font-size: 14px; font-weight: 700; color: var(--text-main); }
+    .req-item-sub { font-size: 12.5px; color: var(--text-muted); }
+
     .success-banner {
       background: var(--ok-bg);
       border: 1px solid var(--ok-border);
@@ -140,8 +221,29 @@
       margin-bottom: 16px;
       display: none;
     }
-    @media (max-width: 520px) {
-      .gas-choice-grid { grid-template-columns: 1fr; }
+    .lightbox-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.85);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 200;
+      padding: 20px;
+    }
+    .lightbox-overlay.open { display: flex; }
+    .lightbox-overlay img {
+      max-width: 100%;
+      max-height: 88vh;
+      border-radius: 12px;
+      box-shadow: var(--shadow-lg);
+    }
+
+    @media (max-width: 600px) {
+      .gas-choice-grid, .voucher-radio-grid { grid-template-columns: 1fr; }
+      .supplier-item-row { grid-template-columns: 1fr 1fr; }
+      .supplier-item-row .sup-gas-col { grid-column: 1 / -1; }
+      .recon-strip { grid-template-columns: repeat(2, 1fr); }
     }
   </style>
 </head>
@@ -167,116 +269,237 @@
     <section class="card">
       <div class="card-header">
         <div>
-          <h1 class="card-title" style="font-size: 18px;">Gửi yêu cầu cấp khí</h1>
-          <p class="card-sub">Điền đầy đủ 4 thông tin bên dưới để kho khí duyệt và xuất cấp nhanh.</p>
+          <h1 class="card-title" style="font-size: 18px;">Tạo yêu cầu đổi / cấp / nhập khí</h1>
+          <p class="card-sub">Chọn đúng loại giao dịch, chụp ảnh minh chứng và gửi về kho duyệt.</p>
         </div>
         <span id="sync-badge" class="badge badge-neutral">Đang tải...</span>
       </div>
 
+      <!-- Chuyển chế độ: Sản xuất vs Nhà cung cấp -->
+      <div class="mode-tabs" role="tablist">
+        <button type="button" class="mode-tab active" data-mode="production">🔄 Đổi / Cấp khí sản xuất</button>
+        <button type="button" class="mode-tab" data-mode="supplier">🚚 Nhận khí từ Nhà cung cấp</button>
+      </div>
+
       <form id="request-form" autocomplete="off">
-        <div class="form-grid">
-          <!-- 1. Tên -->
-          <div class="form-group full">
-            <label class="form-label" for="req-name">
-              1. Tên người đề nghị / người nhận khí <span class="req-star">*</span>
-            </label>
-            <input
-              id="req-name"
-              type="text"
-              class="form-control"
-              placeholder="VD: Nguyễn Văn Hùng"
-              required
-            />
-          </div>
-
-          <!-- 2. Bộ phận -->
-          <div class="form-group full">
-            <label class="form-label" for="req-dept">
-              2. Bộ phận <span class="req-star">*</span>
-            </label>
-            <select id="req-dept" class="form-control" required></select>
-            <input
-              id="req-dept-custom"
-              type="text"
-              class="form-control mt-2"
-              placeholder="Nhập tên bộ phận khác..."
-              style="display: none;"
-            />
-          </div>
-
-          <!-- 3. Loại khí -->
-          <div class="form-group full">
-            <label class="form-label">
-              3. Loại khí <span class="req-star">*</span>
-            </label>
-            <div id="gas-choice-grid" class="gas-choice-grid"></div>
-            <input type="hidden" id="req-gas-id" required />
-          </div>
-
-          <!-- 4. Số lượng -->
-          <div class="form-group full">
-            <label class="form-label" for="req-qty">
-              4. Số lượng đề nghị <span class="req-star">*</span>
-            </label>
-            <div class="qty-stepper">
-              <button type="button" class="qty-btn" id="qty-minus" aria-label="Giảm">−</button>
-              <input
-                id="req-qty"
-                type="number"
-                min="1"
-                max="500"
-                value="1"
-                class="form-control qty-input tabular"
-                required
-              />
-              <button type="button" class="qty-btn" id="qty-plus" aria-label="Tăng">+</button>
+        <!-- CHẾ ĐỘ 1: ĐỔI / CẤP KHÍ SẢN XUẤT -->
+        <div id="section-production">
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label" for="req-name">
+                1. Họ và tên người đổi khí <span class="req-star">*</span>
+              </label>
+              <input id="req-name" type="text" class="form-control" placeholder="VD: Nguyễn Văn Hùng" required />
             </div>
-            <div class="quick-qty">
-              <button type="button" data-qty="1">1</button>
-              <button type="button" data-qty="2">2</button>
-              <button type="button" data-qty="5">5</button>
-              <button type="button" data-qty="10">10</button>
-              <button type="button" data-qty="20">20</button>
-            </div>
-          </div>
 
-          <!-- Thông tin bổ sung tùy chọn -->
-          <div class="form-group full">
-            <details class="extra-box">
-              <summary>Thông tin bổ sung (không bắt buộc): Vỏ rỗng trả kèm &amp; Ghi chú</summary>
-              <div class="form-grid mt-3">
-                <div class="form-group">
-                  <label class="form-label" for="req-empty">Số vỏ rỗng trả kèm</label>
-                  <input id="req-empty" type="number" min="0" value="0" class="form-control tabular" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label" for="req-note">Ghi chú / Khu vực cấp</label>
-                  <input id="req-note" type="text" class="form-control" placeholder="VD: Xưởng 1, Block 204..." />
-                </div>
+            <div class="form-group">
+              <label class="form-label" for="req-phone">
+                2. Số điện thoại người đổi khí <span class="req-star">*</span>
+              </label>
+              <input id="req-phone" type="tel" class="form-control tabular" placeholder="VD: 0901234567" required />
+            </div>
+
+            <div class="form-group full">
+              <label class="form-label" for="req-dept">
+                3. Bộ phận / Tổ sản xuất <span class="req-star">*</span>
+              </label>
+              <select id="req-dept" class="form-control" required></select>
+              <input id="req-dept-custom" type="text" class="form-control mt-2" placeholder="Nhập tên bộ phận khác..." style="display: none;" />
+            </div>
+
+            <div class="form-group full">
+              <label class="form-label">
+                4. Loại khí <span class="req-star">*</span>
+              </label>
+              <div id="gas-choice-grid" class="gas-choice-grid"></div>
+              <input type="hidden" id="req-gas-id" />
+            </div>
+
+            <!-- Lấy khí mới (chai đầy) -->
+            <div class="form-group">
+              <label class="form-label" for="req-qty">
+                5. Lấy khí mới (chai đầy)
+              </label>
+              <div class="qty-stepper">
+                <button type="button" class="qty-btn" id="qty-minus" aria-label="Giảm">−</button>
+                <input id="req-qty" type="number" min="0" max="500" value="1" class="form-control qty-input tabular" />
+                <button type="button" class="qty-btn" id="qty-plus" aria-label="Tăng">+</button>
               </div>
-            </details>
+              <div class="quick-qty" data-target="req-qty">
+                <button type="button" data-qty="0">0</button>
+                <button type="button" data-qty="1">1</button>
+                <button type="button" data-qty="2">2</button>
+                <button type="button" data-qty="5">5</button>
+                <button type="button" data-qty="10">10</button>
+              </div>
+            </div>
+
+            <!-- Đổi / Trả vỏ rỗng -->
+            <div class="form-group">
+              <label class="form-label" for="req-empty">
+                6. Trả vỏ rỗng
+              </label>
+              <div class="qty-stepper">
+                <button type="button" class="qty-btn" id="empty-minus" aria-label="Giảm vỏ">−</button>
+                <input id="req-empty" type="number" min="0" max="500" value="1" class="form-control qty-input tabular" />
+                <button type="button" class="qty-btn" id="empty-plus" aria-label="Tăng vỏ">+</button>
+              </div>
+              <div class="quick-qty" data-target="req-empty">
+                <button type="button" data-qty="0">0</button>
+                <button type="button" data-qty="1">1</button>
+                <button type="button" data-qty="2">2</button>
+                <button type="button" data-qty="5">5</button>
+                <button type="button" data-qty="10">10</button>
+              </div>
+            </div>
+
+            <!-- Hệ thống tự động nhận diện loại giao dịch -->
+            <div class="form-group full">
+              <div id="auto-detect-box" class="detect-box type-exchange">
+                <strong id="auto-detect-title">🔄 Nhận diện: Đổi vỏ 1-1</strong>
+                <span id="auto-detect-detail" class="tabular">Cấp 1 chai đầy · Trả 1 vỏ rỗng</span>
+              </div>
+            </div>
+
+            <!-- Trạng thái Phiếu yêu cầu xuất kho (tự động ẩn khi chỉ trả vỏ không) -->
+            <div class="form-group full" id="voucher-status-wrap">
+              <label class="form-label">
+                7. Phiếu yêu cầu xuất kho <span class="req-star">*</span>
+              </label>
+              <div class="voucher-radio-grid">
+                <label class="voucher-option selected" id="opt-has-voucher">
+                  <input type="radio" name="hasVoucher" value="yes" checked />
+                  ✅ Đã có phiếu yêu cầu
+                </label>
+                <label class="voucher-option" id="opt-no-voucher">
+                  <input type="radio" name="hasVoucher" value="no" />
+                  ⏳ Chưa có phiếu (nợ phiếu)
+                </label>
+              </div>
+              <input
+                id="req-voucher-no"
+                type="text"
+                class="form-control mt-2"
+                placeholder="Nhập số phiếu yêu cầu (nếu có, VD: PYC-2026-015)..."
+              />
+            </div>
           </div>
+        </div>
+
+        <!-- CHẾ ĐỘ 2: NHẬN KHÍ TỪ NHÀ CUNG CẤP (NHIỀU LOẠI KHÍ + TRẢ VỎ THEO TỪNG LOẠI) -->
+        <div id="section-supplier" style="display: none;">
+          <div class="form-grid">
+            <div class="form-group full">
+              <label class="form-label" for="sup-name">
+                1. Tên Nhà cung cấp (NCC) <span class="req-star">*</span>
+              </label>
+              <input id="sup-name" type="text" class="form-control" placeholder="VD: NCC Khí Công Nghiệp Vũng Tàu" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="sup-person">
+                2. Người giao / Nhân viên tiếp nhận <span class="req-star">*</span>
+              </label>
+              <input id="sup-person" type="text" class="form-control" placeholder="VD: Tài xế / Thủ kho nhận" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="sup-phone">
+                3. Số điện thoại liên hệ <span class="req-star">*</span>
+              </label>
+              <input id="sup-phone" type="tel" class="form-control tabular" placeholder="VD: 0909888777" />
+            </div>
+
+            <div class="form-group full">
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <label class="form-label" style="margin:0;">
+                  4. Danh sách khí giao &amp; vỏ rỗng trả NCC <span class="req-star">*</span>
+                </label>
+                <button type="button" id="btn-add-sup-row" class="btn btn-outline btn-sm">+ Thêm loại khí</button>
+              </div>
+              <div id="supplier-items-container"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- CHỤP ẢNH MINH CHỨNG (DÙNG CHUNG CẢ 2 CHẾ ĐỘ) -->
+        <div class="form-group full mt-3">
+          <label class="form-label">
+            Ảnh minh chứng (chụp trực tiếp hoặc chọn từ máy — tối đa 3 ảnh)
+          </label>
+          <div class="photo-upload-box">
+            <div class="flex items-center justify-center gap-2" style="flex-wrap:wrap;">
+              <label class="btn btn-outline btn-sm" style="cursor:pointer;">
+                📷 Chụp ảnh bằng Camera
+                <input id="photo-camera-input" type="file" accept="image/*" capture="environment" style="display:none;" />
+              </label>
+              <label class="btn btn-outline btn-sm" style="cursor:pointer;">
+                🖼️ Chọn ảnh từ thư viện
+                <input id="photo-gallery-input" type="file" accept="image/*" multiple style="display:none;" />
+              </label>
+            </div>
+            <div class="text-sm text-muted mt-2">Ảnh tự động nén nhẹ để tải nhanh trên 4G và lưu kèm phiếu.</div>
+            <div id="photo-preview-grid" class="photo-preview-grid"></div>
+          </div>
+        </div>
+
+        <!-- GHI CHÚ -->
+        <div class="form-group full mt-3">
+          <label class="form-label" for="req-note">Ghi chú / Khu vực giao nhận</label>
+          <input id="req-note" type="text" class="form-control" placeholder="VD: Xưởng 1, Block 204, Biển số xe giao hàng..." />
         </div>
 
         <div class="mt-4">
           <button type="submit" id="btn-submit" class="btn btn-primary btn-lg btn-block">
-            Gửi yêu cầu cấp khí
+            Gửi yêu cầu về kho khí
           </button>
         </div>
       </form>
     </section>
 
+    <!-- THEO DÕI LỊCH SỬ ĐỔI TRẢ CẤP KHÍ CỦA CÔNG NHÂN ĐỂ ĐỐI CHIẾU -->
     <section class="card mt-4">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Trạng thái đề nghị gần đây</h2>
-          <p class="card-sub">Tự động cập nhật khi kho bấm duyệt (cấp) trên App Quản lý.</p>
+          <h2 class="card-title">Lịch sử đổi trả &amp; cấp khí (Đối chiếu)</h2>
+          <p class="card-sub">Theo dõi riêng phiếu của bạn theo SĐT / Tên hoặc xem tất cả phiếu gần đây.</p>
         </div>
         <button type="button" id="btn-refresh" class="btn btn-outline btn-sm">Làm mới</button>
       </div>
+
+      <div class="flex items-center justify-between gap-2 mb-3" style="flex-wrap:wrap;">
+        <div class="flex gap-2" id="history-scope-pills" style="flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" data-scope="mine">Phiếu của tôi</button>
+          <button type="button" class="btn btn-outline btn-sm" data-scope="all">Tất cả gần đây</button>
+        </div>
+        <input id="history-search" type="search" class="form-control" style="max-width:220px;padding:6px 10px;" placeholder="Tìm SĐT, tên, mã, khí..." />
+      </div>
+
+      <!-- Bảng tổng hợp đối chiếu nhanh -->
+      <div id="recon-strip" class="recon-strip tabular">
+        <div class="recon-tile">
+          <div class="recon-label">Tổng lượt</div>
+          <div class="recon-val" id="recon-count">0</div>
+        </div>
+        <div class="recon-tile">
+          <div class="recon-label">Chai đầy đã lấy</div>
+          <div class="recon-val" style="color:var(--ddc-red);" id="recon-full">0</div>
+        </div>
+        <div class="recon-tile">
+          <div class="recon-label">Vỏ rỗng đã trả</div>
+          <div class="recon-val" style="color:var(--ok);" id="recon-empty">0</div>
+        </div>
+        <div class="recon-tile">
+          <div class="recon-label">Chênh lệch vỏ</div>
+          <div class="recon-val" id="recon-diff">0</div>
+        </div>
+      </div>
+
       <div id="recent-requests"></div>
     </section>
   </main>
+
+  <div id="photo-lightbox" class="lightbox-overlay" role="dialog" aria-label="Xem ảnh minh chứng">
+    <img id="lightbox-img" src="" alt="Ảnh minh chứng" />
+  </div>
 
   <script src="./store.js"></script>
   <script src="./app.js"></script>

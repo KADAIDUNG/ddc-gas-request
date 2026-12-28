@@ -1,26 +1,40 @@
 (function () {
   const PROFILE_KEY = 'ddc_requester_profile_v2';
+  const MAX_PHOTOS = 3;
+
   let state = null;
+  let currentMode = 'production'; // production | supplier
   let selectedGasId = '';
+  let lastDeptSignature = '';
   let isSubmitting = false;
   let isRefreshing = false;
-  let lastStorageMode = 'local';
-  let deptInitialized = false;
-  let lastDeptsSignature = '';
+  let historyScope = 'mine'; // mine | all
+  let evidencePhotos = []; // Array of compressed JPEG data URLs
+  let supplierRows = []; // Array of { gasId, inQty, emptyReturn }
 
   const form = document.getElementById('request-form');
-  const submitBtn = document.getElementById('btn-submit');
   const nameInput = document.getElementById('req-name');
+  const phoneInput = document.getElementById('req-phone');
   const deptSelect = document.getElementById('req-dept');
   const deptCustom = document.getElementById('req-dept-custom');
   const gasGrid = document.getElementById('gas-choice-grid');
   const gasHidden = document.getElementById('req-gas-id');
   const qtyInput = document.getElementById('req-qty');
   const emptyInput = document.getElementById('req-empty');
+  const voucherWrap = document.getElementById('voucher-status-wrap');
+  const voucherNoInput = document.getElementById('req-voucher-no');
+  const supNameInput = document.getElementById('sup-name');
+  const supPersonInput = document.getElementById('sup-person');
+  const supPhoneInput = document.getElementById('sup-phone');
+  const supContainer = document.getElementById('supplier-items-container');
   const noteInput = document.getElementById('req-note');
+  const submitBtn = document.getElementById('btn-submit');
   const syncBadge = document.getElementById('sync-badge');
   const recentContainer = document.getElementById('recent-requests');
   const successBanner = document.getElementById('success-banner');
+  const photoPreviewGrid = document.getElementById('photo-preview-grid');
+  const lightbox = document.getElementById('photo-lightbox');
+  const lightboxImg = document.getElementById('lightbox-img');
 
   function loadSavedProfile() {
     try {
@@ -30,38 +44,293 @@
     return {};
   }
 
-  function saveProfile(name, dept) {
+  function saveProfile(name, phone, dept) {
     try {
-      localStorage.setItem(PROFILE_KEY, JSON.stringify({ name, dept }));
+      localStorage.setItem(PROFILE_KEY, JSON.stringify({ name, phone, dept }));
     } catch (_) {}
   }
 
-  function renderDepartments(force = false) {
-    const depts = state.departments || [];
-    const sig = JSON.stringify(depts);
-    if (!force && deptInitialized && (document.activeElement === deptSelect || sig === lastDeptsSignature)) {
-      return;
-    }
+  function normalizePhone(val) {
+    return String(val || '').replace(/[\s.\-()]/g, '').trim();
+  }
 
-    const currentVal = deptInitialized ? deptSelect.value : (deptSelect.value || loadSavedProfile().dept || '');
+  function isValidPhone(val) {
+    const clean = normalizePhone(val);
+    return /^(\+84|0)\d{8,10}$/.test(clean);
+  }
+
+  /* ================= AUTO-DETECT EXCHANGE TYPE & VOUCHER AUTO-HIDE ================= */
+  function detectExchangeInfo(fullQty, emptyQty) {
+    const f = Math.max(0, parseInt(fullQty, 10) || 0);
+    const e = Math.max(0, parseInt(emptyQty, 10) || 0);
+    if (f === 0 && e > 0) {
+      return {
+        code: 'return_only',
+        css: 'type-return-only',
+        label: 'Chỉ trả vỏ rỗng',
+        title: '♻️ Nhận diện: Chỉ trả vỏ rỗng (không lấy khí mới)',
+        detail: `Trả ${e} vỏ rỗng · Tự động ẩn mục Phiếu yêu cầu xuất kho`
+      };
+    }
+    if (f > 0 && e === 0) {
+      return {
+        code: 'new_only',
+        css: 'type-new-only',
+        label: 'Lấy mới không trả vỏ',
+        title: '⬆️ Nhận diện: Lấy khí mới (không trả vỏ)',
+        detail: `Cấp ${f} chai đầy · Chưa trả vỏ (chênh lệch +${f} vỏ)`
+      };
+    }
+    if (f > 0 && e === f) {
+      return {
+        code: 'exchange_1_1',
+        css: 'type-exchange',
+        label: 'Đổi vỏ 1-1',
+        title: '🔄 Nhận diện: Đổi vỏ 1-1 cân bằng',
+        detail: `Cấp ${f} chai đầy · Trả ${e} vỏ rỗng`
+      };
+    }
+    if (f > 0 && e > 0) {
+      const diff = f - e;
+      return {
+        code: 'exchange_diff',
+        css: 'type-mismatch',
+        label: 'Đổi khí lệch vỏ',
+        title: '🔄 Nhận diện: Đổi khí có chênh lệch vỏ',
+        detail: `Cấp ${f} chai đầy · Trả ${e} vỏ rỗng (chênh ${diff > 0 ? '+' + diff : diff} vỏ)`
+      };
+    }
+    return {
+      code: 'invalid',
+      css: 'type-new-only',
+      label: 'Chưa nhập số lượng',
+      title: '⚠️ Vui lòng nhập số lượng lấy mới hoặc trả vỏ > 0',
+      detail: 'Ít nhất 1 trong 2 ô phải lớn hơn 0'
+    };
+  }
+
+  function updateAutoDetectionUI() {
+    const info = detectExchangeInfo(qtyInput.value, emptyInput.value);
+    const box = document.getElementById('auto-detect-box');
+    box.className = `detect-box ${info.css}`;
+    document.getElementById('auto-detect-title').textContent = info.title;
+    document.getElementById('auto-detect-detail').textContent = info.detail;
+
+    // Requirement #4: Tự động ẩn phần Phiếu yêu cầu xuất kho nếu chỉ trả vỏ không
+    const isReturnOnly = info.code === 'return_only';
+    voucherWrap.style.display = isReturnOnly ? 'none' : 'flex';
+  }
+
+  function updateVoucherOptionUI() {
+    const val = (form.querySelector('input[name="hasVoucher"]:checked') || {}).value || 'yes';
+    document.getElementById('opt-has-voucher').classList.toggle('selected', val === 'yes');
+    document.getElementById('opt-no-voucher').classList.toggle('selected', val === 'no');
+    voucherNoInput.style.display = val === 'yes' ? 'block' : 'none';
+  }
+
+  /* ================= MODE SWITCH (PRODUCTION vs SUPPLIER) ================= */
+  function setMode(mode) {
+    currentMode = mode;
+    document.querySelectorAll('.mode-tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.mode === mode);
+    });
+    const isProd = mode === 'production';
+    document.getElementById('section-production').style.display = isProd ? 'block' : 'none';
+    document.getElementById('section-supplier').style.display = isProd ? 'none' : 'block';
+
+    nameInput.required = isProd;
+    phoneInput.required = isProd;
+    deptSelect.required = isProd;
+    deptCustom.required = isProd && deptSelect.value === '__OTHER__';
+
+    supNameInput.required = !isProd;
+    supPersonInput.required = !isProd;
+    supPhoneInput.required = !isProd;
+
+    submitBtn.textContent = isProd
+      ? 'Gửi yêu cầu đổi / cấp khí về kho'
+      : 'Gửi phiếu nhận khí từ Nhà cung cấp';
+
+    if (!isProd && supplierRows.length === 0 && state && state.gases && state.gases.length) {
+      supplierRows = [{ gasId: state.gases[0].id, inQty: 10, emptyReturn: 0 }];
+      renderSupplierRows();
+    }
+  }
+
+  document.querySelectorAll('.mode-tab').forEach((btn) => {
+    btn.addEventListener('click', () => setMode(btn.dataset.mode));
+  });
+
+  /* ================= SUPPLIER MULTI-GAS ROWS ================= */
+  function renderSupplierRows() {
+    if (!state || !state.gases) return;
+    const gases = state.gases;
+    if (!supplierRows.length && gases.length) {
+      supplierRows.push({ gasId: gases[0].id, inQty: 10, emptyReturn: 0 });
+    }
+    supContainer.innerHTML = supplierRows
+      .map((row, idx) => {
+        const options = gases
+          .map(
+            (g) =>
+              `<option value="${DDCStore.escapeHTML(g.id)}" ${g.id === row.gasId ? 'selected' : ''}>${DDCStore.escapeHTML(g.name)} (${DDCStore.escapeHTML(g.unit || 'chai')})</option>`
+          )
+          .join('');
+        return `
+          <div class="supplier-item-row" data-row-idx="${idx}">
+            <div class="form-group sup-gas-col">
+              <label class="form-label">Loại khí #${idx + 1}</label>
+              <select class="form-control sup-row-gas">${options}</select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Nhập mới (đầy)</label>
+              <input type="number" min="0" max="2000" value="${row.inQty}" class="form-control tabular sup-row-in" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Trả vỏ rỗng</label>
+              <input type="number" min="0" max="2000" value="${row.emptyReturn}" class="form-control tabular sup-row-empty" />
+            </div>
+            <div>
+              <button type="button" class="btn btn-danger-outline btn-sm sup-row-del" title="Xóa dòng" ${supplierRows.length <= 1 ? 'disabled' : ''}>✕</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    supContainer.querySelectorAll('.supplier-item-row').forEach((el) => {
+      const idx = parseInt(el.dataset.rowIdx, 10);
+      el.querySelector('.sup-row-gas').addEventListener('change', (ev) => {
+        supplierRows[idx].gasId = ev.target.value;
+      });
+      el.querySelector('.sup-row-in').addEventListener('input', (ev) => {
+        supplierRows[idx].inQty = Math.max(0, parseInt(ev.target.value, 10) || 0);
+      });
+      el.querySelector('.sup-row-empty').addEventListener('input', (ev) => {
+        supplierRows[idx].emptyReturn = Math.max(0, parseInt(ev.target.value, 10) || 0);
+      });
+      el.querySelector('.sup-row-del').addEventListener('click', () => {
+        if (supplierRows.length <= 1) return;
+        supplierRows.splice(idx, 1);
+        renderSupplierRows();
+      });
+    });
+  }
+
+  document.getElementById('btn-add-sup-row').addEventListener('click', () => {
+    const gases = (state && state.gases) || [];
+    const used = new Set(supplierRows.map((r) => r.gasId));
+    const nextGas = gases.find((g) => !used.has(g.id)) || gases[0];
+    supplierRows.push({ gasId: nextGas ? nextGas.id : '', inQty: 0, emptyReturn: 0 });
+    renderSupplierRows();
+  });
+
+  /* ================= CAMERA / PHOTO COMPRESSION ================= */
+  function compressImageFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Không đọc được ảnh.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('File không phải ảnh hợp lệ.'));
+        img.onload = () => {
+          const MAX_W = 800;
+          let w = img.width;
+          let h = img.height;
+          if (w > MAX_W) {
+            h = Math.round((h * MAX_W) / w);
+            w = MAX_W;
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.65));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handlePhotoFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    for (const file of files) {
+      if (evidencePhotos.length >= MAX_PHOTOS) {
+        DDCStore.showToast(`Chỉ đính kèm tối đa ${MAX_PHOTOS} ảnh minh chứng.`, 'warn');
+        break;
+      }
+      try {
+        const dataUrl = await compressImageFile(file);
+        evidencePhotos.push(dataUrl);
+      } catch (err) {
+        DDCStore.showToast(err.message || 'Lỗi xử lý ảnh.', 'error');
+      }
+    }
+    renderPhotoPreviews();
+  }
+
+  function renderPhotoPreviews() {
+    photoPreviewGrid.innerHTML = evidencePhotos
+      .map(
+        (src, i) => `
+        <div class="photo-thumb">
+          <img src="${src}" alt="Ảnh minh chứng ${i + 1}" data-view-idx="${i}" />
+          <button type="button" class="remove-photo" data-rm-idx="${i}" title="Xóa ảnh">×</button>
+        </div>
+      `
+      )
+      .join('');
+
+    photoPreviewGrid.querySelectorAll('[data-view-idx]').forEach((img) => {
+      img.addEventListener('click', () => openLightbox(img.src));
+    });
+    photoPreviewGrid.querySelectorAll('[data-rm-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        evidencePhotos.splice(parseInt(btn.dataset.rmIdx, 10), 1);
+        renderPhotoPreviews();
+      });
+    });
+  }
+
+  function openLightbox(src) {
+    lightboxImg.src = src;
+    lightbox.classList.add('open');
+  }
+  lightbox.addEventListener('click', () => lightbox.classList.remove('open'));
+
+  document.getElementById('photo-camera-input').addEventListener('change', async (ev) => {
+    await handlePhotoFiles(ev.target.files);
+    ev.target.value = '';
+  });
+  document.getElementById('photo-gallery-input').addEventListener('change', async (ev) => {
+    await handlePhotoFiles(ev.target.files);
+    ev.target.value = '';
+  });
+
+  /* ================= RENDER CATALOGS & HISTORY ================= */
+  function renderDepartments() {
+    const depts = state.departments || [];
+    const signature = JSON.stringify(depts);
+    const prevVal = deptSelect.value;
+    if (document.activeElement === deptSelect && signature === lastDeptSignature) return;
+    if (signature === lastDeptSignature && deptSelect.options.length > 0) return;
+
+    const targetVal = prevVal || loadSavedProfile().dept || '';
     deptSelect.innerHTML =
       '<option value="">-- Chọn bộ phận --</option>' +
       depts.map((d) => `<option value="${DDCStore.escapeHTML(d)}">${DDCStore.escapeHTML(d)}</option>`).join('') +
       '<option value="__OTHER__">+ Nhập bộ phận khác...</option>';
+    lastDeptSignature = signature;
 
-    lastDeptsSignature = sig;
-    deptInitialized = true;
-
-    if (currentVal === '__OTHER__') {
+    if (targetVal === '__OTHER__') {
       deptSelect.value = '__OTHER__';
       deptCustom.style.display = 'block';
-      deptCustom.required = true;
-    } else if (currentVal && depts.includes(currentVal)) {
-      deptSelect.value = currentVal;
-      deptCustom.style.display = 'none';
-      deptCustom.required = false;
-    } else {
-      deptSelect.value = '';
+      deptCustom.required = currentMode === 'production';
+    } else if (targetVal && depts.includes(targetVal)) {
+      deptSelect.value = targetVal;
       deptCustom.style.display = 'none';
       deptCustom.required = false;
     }
@@ -83,7 +352,7 @@
           <div class="gas-choice ${isSelected ? 'selected' : ''}" data-gas-id="${DDCStore.escapeHTML(g.id)}">
             <div class="gas-choice-name">${DDCStore.escapeHTML(g.name)}</div>
             <div class="gas-choice-meta tabular">
-              Tồn kho hiện tại: <strong>${stock.closingFull}</strong> ${DDCStore.escapeHTML(g.unit || 'chai')} đầy
+              Tồn đầy: <strong>${stock.closingFull}</strong> · Vỏ: <strong>${stock.closingEmpty}</strong> ${DDCStore.escapeHTML(g.unit || 'chai')}
             </div>
           </div>
         `;
@@ -100,73 +369,142 @@
   }
 
   function renderStatusBadge(status) {
-    if (status === 'approved') {
-      return '<span class="badge badge-approved">✓ Đã duyệt (Đã cấp)</span>';
-    }
-    if (status === 'rejected') {
-      return '<span class="badge badge-rejected">✕ Từ chối</span>';
-    }
+    if (status === 'approved') return '<span class="badge badge-approved">✓ Đã duyệt</span>';
+    if (status === 'rejected') return '<span class="badge badge-rejected">✕ Từ chối</span>';
     return '<span class="badge badge-pending">⏳ Chờ kho duyệt</span>';
   }
 
-  function renderZaloStatusBadge(zaloStatus) {
-    if (!zaloStatus) return '';
+  function renderZaloBadge(r) {
+    if (r.status !== 'approved' || !r.zaloStatus) return '';
     const map = {
-      sent: { cls: 'badge-approved', label: 'Zalo: Đã báo Group' },
-      simulated: { cls: 'badge-zalo', label: 'Zalo: Mô phỏng' },
-      error: { cls: 'badge-rejected', label: 'Zalo: Lỗi gửi' },
-      skipped: { cls: 'badge-neutral', label: 'Zalo: Đã tắt' }
+      sent: { cls: 'badge-zalo', text: 'Zalo: Đã báo Group' },
+      simulated: { cls: 'badge-zalo', text: 'Zalo: Mô phỏng' },
+      error: { cls: 'badge-rejected', text: 'Zalo: Gửi lỗi' },
+      skipped: { cls: 'badge-neutral', text: 'Zalo: Đang tắt' }
     };
-    const info = map[zaloStatus] || {
-      cls: 'badge-neutral',
-      label: `Zalo: ${DDCStore.escapeHTML(zaloStatus)}`
-    };
-    return `<span class="badge ${info.cls}">${info.label}</span>`;
+    const info = map[r.zaloStatus] || { cls: 'badge-neutral', text: `Zalo: ${r.zaloStatus}` };
+    return `<span class="badge ${info.cls}">${DDCStore.escapeHTML(info.text)}</span>`;
   }
 
   function renderRecentRequests() {
-    const list = (state.requests || []).slice(0, 15);
-    if (!list.length) {
+    const allReqs = state.requests || [];
+    const myPhone = normalizePhone(phoneInput.value || loadSavedProfile().phone || '');
+    const myName = (nameInput.value || loadSavedProfile().name || '').trim().toLowerCase();
+    const q = (document.getElementById('history-search').value || '').trim().toLowerCase();
+
+    const filtered = allReqs.filter((r) => {
+      if (historyScope === 'mine') {
+        const rPhone = normalizePhone(r.phone || '');
+        const rName = String(r.requesterName || '').trim().toLowerCase();
+        if (myPhone) {
+          if (rPhone !== myPhone && (!myName || rName !== myName)) return false;
+        } else if (myName) {
+          if (rName !== myName) return false;
+        }
+      }
+      if (!q) return true;
+      const itemsText = Array.isArray(r.items)
+        ? r.items.map((it) => DDCStore.getGasById(state, it.gasId).name).join(' ')
+        : DDCStore.getGasById(state, r.gasId).name;
+      const hay = `${r.id} ${r.requesterName} ${r.phone || ''} ${r.department} ${itemsText} ${r.exchangeLabel || ''} ${r.voucherNo || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    // Update personal reconciliation counters
+    let totalFull = 0;
+    let totalEmpty = 0;
+    for (const r of filtered) {
+      if (r.status === 'rejected') continue;
+      if (r.requestType === 'supplier' && Array.isArray(r.items)) {
+        for (const it of r.items) {
+          totalFull += Number(it.inQty || 0);
+          totalEmpty += Number(it.emptyReturn || 0);
+        }
+      } else {
+        totalFull += Number(r.quantity || 0);
+        totalEmpty += Number(r.emptyReturn || 0);
+      }
+    }
+    const diff = totalFull - totalEmpty;
+    document.getElementById('recon-count').textContent = filtered.length;
+    document.getElementById('recon-full').textContent = totalFull;
+    document.getElementById('recon-empty').textContent = totalEmpty;
+    const diffEl = document.getElementById('recon-diff');
+    diffEl.textContent = diff > 0 ? `+${diff}` : `${diff}`;
+    diffEl.style.color = diff === 0 ? 'var(--ok)' : diff > 0 ? 'var(--warn)' : 'var(--ddc-blue)';
+
+    if (!filtered.length) {
       recentContainer.innerHTML =
-        '<div class="empty-state"><strong>Chưa có yêu cầu nào</strong>Gửi đề nghị cấp khí ở biểu mẫu phía trên.</div>';
+        `<div class="empty-state"><strong>Chưa có lịch sử phù hợp</strong>${historyScope === 'mine' ? 'Nhập SĐT hoặc gửi yêu cầu đầu tiên để đối chiếu lịch sử của bạn.' : 'Chưa có yêu cầu nào được gửi.'}</div>`;
       return;
     }
 
-    recentContainer.innerHTML = list
+    recentContainer.innerHTML = filtered.slice(0, 30)
       .map((r) => {
-        const gas = DDCStore.getGasById(state, r.gasId);
-        const zaloNote = r.status === 'approved' && r.zaloStatus ? renderZaloStatusBadge(r.zaloStatus) : '';
-        const rejectHtml =
-          r.status === 'rejected' && r.rejectReason
-            ? `<div class="req-item-sub" style="color:var(--danger);">Lý do: ${DDCStore.escapeHTML(r.rejectReason)}</div>`
+        const isSup = r.requestType === 'supplier';
+        let detailLines = '';
+        if (isSup && Array.isArray(r.items)) {
+          detailLines = r.items
+            .map((it) => {
+              const g = DDCStore.getGasById(state, it.gasId);
+              return `• <strong>${DDCStore.escapeHTML(g.name)}</strong>: Nhập <strong>+${it.inQty}</strong> đầy · Trả <strong>${it.emptyReturn}</strong> vỏ`;
+            })
+            .join('<br/>');
+        } else {
+          const gas = DDCStore.getGasById(state, r.gasId);
+          detailLines = `Bộ phận: <strong>${DDCStore.escapeHTML(r.department)}</strong> · <strong>${DDCStore.escapeHTML(gas.name)}</strong> · Lấy mới: <strong>${r.quantity || 0}</strong> · Trả vỏ: <strong>${r.emptyReturn || 0}</strong>`;
+        }
+
+        const exchangeBadge = r.exchangeLabel
+          ? `<span class="badge badge-neutral">${DDCStore.escapeHTML(r.exchangeLabel)}</span>`
+          : '';
+        const voucherBadge =
+          !isSup && r.exchangeType !== 'return_only' && r.hasVoucher !== undefined
+            ? r.hasVoucher
+              ? `<span class="badge badge-approved">Đã có phiếu${r.voucherNo ? ': ' + DDCStore.escapeHTML(r.voucherNo) : ''}</span>`
+              : '<span class="badge badge-pending">Chưa có phiếu</span>'
             : '';
+
+        const photos = Array.isArray(r.photos) ? r.photos : [];
+        const photosHtml = photos.length
+          ? `<div class="photo-preview-grid" style="margin-top:6px;">${photos
+              .map(
+                (src, idx) =>
+                  `<div class="photo-thumb" style="width:54px;height:54px;"><img src="${DDCStore.escapeHTML(src)}" alt="Ảnh ${idx + 1}" class="history-photo-img" /></div>`
+              )
+              .join('')}</div>`
+          : '';
+
         return `
           <div class="req-item">
             <div class="req-item-top">
               <span class="req-item-main">
-                ${DDCStore.escapeHTML(r.id)} · ${DDCStore.escapeHTML(r.requesterName)}
+                ${DDCStore.escapeHTML(r.id)} · ${isSup ? '🚚 NCC: ' + DDCStore.escapeHTML(r.department) : DDCStore.escapeHTML(r.requesterName)}
+                ${r.phone ? `<span class="text-muted" style="font-weight:500;"> (${DDCStore.escapeHTML(r.phone)})</span>` : ''}
               </span>
               <div class="flex items-center gap-2" style="flex-wrap:wrap;">
                 ${renderStatusBadge(r.status)}
-                ${zaloNote}
+                ${exchangeBadge}
+                ${voucherBadge}
+                ${renderZaloBadge(r)}
               </div>
             </div>
-            <div class="req-item-sub tabular">
-              Bộ phận: <strong>${DDCStore.escapeHTML(r.department)}</strong> ·
-              Loại khí: <strong>${DDCStore.escapeHTML(gas.name)}</strong> ·
-              Số lượng: <strong>${r.quantity} ${DDCStore.escapeHTML(gas.unit || 'chai')}</strong>
-              ${Number(r.emptyReturn) > 0 ? ` · Trả ${r.emptyReturn} vỏ` : ''}
-            </div>
+            <div class="req-item-sub tabular">${detailLines}</div>
             <div class="req-item-sub">
-              Gửi lúc ${DDCStore.escapeHTML(r.requestTime || '')} ngày ${DDCStore.escapeHTML(DDCStore.formatDateVN(r.requestDate))}
-              ${r.transactionId ? ` · Mã xuất kho: <strong>${DDCStore.escapeHTML(r.transactionId)}</strong>` : ''}
+              Lúc ${DDCStore.escapeHTML(r.requestTime || '')} ngày ${DDCStore.escapeHTML(DDCStore.formatDateVN(r.requestDate))}
+              ${r.transactionId ? ` · Mã kho: <strong>${DDCStore.escapeHTML(r.transactionId)}</strong>` : ''}
               ${r.note ? ` · Ghi chú: ${DDCStore.escapeHTML(r.note)}` : ''}
             </div>
-            ${rejectHtml}
+            ${r.status === 'rejected' && r.rejectReason ? `<div class="req-item-sub" style="color:var(--danger);">Lý do từ chối: ${DDCStore.escapeHTML(r.rejectReason)}</div>` : ''}
+            ${photosHtml}
           </div>
         `;
       })
       .join('');
+
+    recentContainer.querySelectorAll('.history-photo-img').forEach((img) => {
+      img.addEventListener('click', () => openLightbox(img.src));
+    });
   }
 
   async function refresh() {
@@ -175,7 +513,6 @@
     try {
       const res = await DDCStore.loadDB();
       state = res.state;
-      lastStorageMode = res.storageMode || 'local';
       if (res.storageMode === 'sheets') {
         syncBadge.textContent = '● Google Sheets';
         syncBadge.className = 'badge badge-approved';
@@ -191,6 +528,7 @@
       }
       renderDepartments();
       renderGasChoices();
+      if (currentMode === 'supplier') renderSupplierRows();
       renderRecentRequests();
       return res;
     } finally {
@@ -198,10 +536,11 @@
     }
   }
 
+  /* ================= EVENTS ================= */
   deptSelect.addEventListener('change', () => {
     if (deptSelect.value === '__OTHER__') {
       deptCustom.style.display = 'block';
-      deptCustom.required = true;
+      deptCustom.required = currentMode === 'production';
       deptCustom.focus();
     } else {
       deptCustom.style.display = 'none';
@@ -209,90 +548,155 @@
     }
   });
 
-  document.getElementById('qty-minus').addEventListener('click', () => {
-    const raw = Number(qtyInput.value);
-    const base = Number.isFinite(raw) ? Math.floor(raw) : 1;
-    qtyInput.value = Math.min(500, Math.max(1, base - 1));
-  });
+  function stepInput(inputEl, delta) {
+    const cur = parseInt(inputEl.value, 10);
+    const next = Math.min(500, Math.max(0, (Number.isFinite(cur) ? cur : 0) + delta));
+    inputEl.value = next;
+    updateAutoDetectionUI();
+  }
 
-  document.getElementById('qty-plus').addEventListener('click', () => {
-    const raw = Number(qtyInput.value);
-    const base = Number.isFinite(raw) ? Math.floor(raw) : 0;
-    qtyInput.value = Math.min(500, Math.max(1, base + 1));
-  });
+  document.getElementById('qty-minus').addEventListener('click', () => stepInput(qtyInput, -1));
+  document.getElementById('qty-plus').addEventListener('click', () => stepInput(qtyInput, 1));
+  document.getElementById('empty-minus').addEventListener('click', () => stepInput(emptyInput, -1));
+  document.getElementById('empty-plus').addEventListener('click', () => stepInput(emptyInput, 1));
+  qtyInput.addEventListener('input', updateAutoDetectionUI);
+  emptyInput.addEventListener('input', updateAutoDetectionUI);
 
   document.querySelectorAll('.quick-qty button').forEach((btn) => {
     btn.addEventListener('click', () => {
-      qtyInput.value = btn.dataset.qty;
+      const target = document.getElementById(btn.parentElement.dataset.target);
+      if (target) {
+        target.value = btn.dataset.qty;
+        updateAutoDetectionUI();
+      }
     });
   });
 
+  form.querySelectorAll('input[name="hasVoucher"]').forEach((r) => {
+    r.addEventListener('change', updateVoucherOptionUI);
+  });
+
+  document.querySelectorAll('#history-scope-pills button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      historyScope = btn.dataset.scope;
+      document.querySelectorAll('#history-scope-pills button').forEach((b) => {
+        b.className = b.dataset.scope === historyScope ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm';
+      });
+      renderRecentRequests();
+    });
+  });
+
+  document.getElementById('history-search').addEventListener('input', renderRecentRequests);
+  phoneInput.addEventListener('input', () => { if (historyScope === 'mine') renderRecentRequests(); });
+
   document.getElementById('btn-refresh').addEventListener('click', async () => {
     const res = await refresh();
-    const mode = (res && res.storageMode) || lastStorageMode;
-    if (mode === 'sheets_offline') {
-      DDCStore.showToast('Không thể kết nối Google Sheets — dữ liệu chưa được cập nhật.', 'error');
-    } else {
+    if (res && res.storageMode === 'sheets_offline') {
+      DDCStore.showToast('Không thể đồng bộ Google Sheets (đang mất kết nối).', 'error');
+    } else if (res) {
       DDCStore.showToast('Đã cập nhật trạng thái mới nhất.', 'success');
     }
   });
 
+  /* ================= SUBMIT HANDLER ================= */
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (isSubmitting) return;
 
-    const requesterName = nameInput.value.trim();
-    const isCustomDept = deptSelect.value === '__OTHER__';
-    const department = isCustomDept ? deptCustom.value.trim() : deptSelect.value.trim();
-    const gasId = gasHidden.value;
-    const rawQtyStr = String(qtyInput.value || '').trim();
-    const qtyNum = Number(rawQtyStr);
-    const rawEmptyStr = String(emptyInput.value || '').trim();
-    const emptyNum = rawEmptyStr === '' ? 0 : Number(rawEmptyStr);
     const note = noteInput.value.trim();
+    let newReqPayload = null;
 
-    if (!requesterName) {
-      DDCStore.showToast('Vui lòng nhập tên người đề nghị.', 'error');
-      return;
-    }
-    if (!department) {
-      DDCStore.showToast('Vui lòng chọn hoặc nhập bộ phận.', 'error');
-      return;
-    }
-    if (!gasId || !rawQtyStr || !Number.isInteger(qtyNum) || qtyNum < 1 || qtyNum > 500) {
-      DDCStore.showToast('Vui lòng chọn loại khí và nhập số lượng nguyên từ 1 đến 500.', 'error');
-      return;
-    }
-    if (!Number.isInteger(emptyNum) || emptyNum < 0 || emptyNum > 500) {
-      DDCStore.showToast('Số vỏ rỗng trả kèm phải là số nguyên từ 0 đến 500.', 'error');
-      return;
-    }
+    if (currentMode === 'production') {
+      const requesterName = nameInput.value.trim();
+      const phone = normalizePhone(phoneInput.value);
+      const department = deptSelect.value === '__OTHER__' ? deptCustom.value.trim() : deptSelect.value.trim();
+      const gasId = gasHidden.value;
+      const fullQty = parseInt(qtyInput.value, 10) || 0;
+      const emptyQty = parseInt(emptyInput.value, 10) || 0;
 
-    const quantity = qtyNum;
-    const emptyReturn = emptyNum;
+      if (!requesterName) return DDCStore.showToast('Vui lòng nhập họ và tên người đổi khí.', 'error');
+      if (!isValidPhone(phone)) return DDCStore.showToast('Vui lòng nhập số điện thoại hợp lệ (10–11 số).', 'error');
+      if (!department) return DDCStore.showToast('Vui lòng chọn hoặc nhập bộ phận.', 'error');
+      if (!gasId) return DDCStore.showToast('Vui lòng chọn loại khí.', 'error');
+      if (fullQty < 0 || emptyQty < 0 || fullQty > 500 || emptyQty > 500 || (fullQty === 0 && emptyQty === 0)) {
+        return DDCStore.showToast('Số lượng lấy mới hoặc trả vỏ phải lớn hơn 0 (tối đa 500).', 'error');
+      }
+
+      const detected = detectExchangeInfo(fullQty, emptyQty);
+      const isReturnOnly = detected.code === 'return_only';
+      const hasVoucherVal = (form.querySelector('input[name="hasVoucher"]:checked') || {}).value === 'yes';
+
+      newReqPayload = {
+        requestType: 'production',
+        requesterName,
+        phone,
+        department,
+        gasId,
+        quantity: fullQty,
+        emptyReturn: emptyQty,
+        exchangeType: detected.code,
+        exchangeLabel: detected.label,
+        hasVoucher: isReturnOnly ? null : hasVoucherVal,
+        voucherNo: !isReturnOnly && hasVoucherVal ? voucherNoInput.value.trim() : '',
+        photos: [...evidencePhotos],
+        note
+      };
+    } else {
+      const supName = supNameInput.value.trim();
+      const supPerson = supPersonInput.value.trim();
+      const supPhone = normalizePhone(supPhoneInput.value);
+      if (!supName) return DDCStore.showToast('Vui lòng nhập tên Nhà cung cấp.', 'error');
+      if (!supPerson) return DDCStore.showToast('Vui lòng nhập tên người giao / tiếp nhận.', 'error');
+      if (!isValidPhone(supPhone)) return DDCStore.showToast('Vui lòng nhập số điện thoại hợp lệ.', 'error');
+
+      const validItems = supplierRows
+        .filter((r) => r.gasId && (Number(r.inQty) > 0 || Number(r.emptyReturn) > 0))
+        .map((r) => ({
+          gasId: r.gasId,
+          inQty: Math.max(0, parseInt(r.inQty, 10) || 0),
+          emptyReturn: Math.max(0, parseInt(r.emptyReturn, 10) || 0)
+        }));
+      if (!validItems.length) {
+        return DDCStore.showToast('Vui lòng nhập ít nhất 1 loại khí có số lượng nhập mới hoặc trả vỏ > 0.', 'error');
+      }
+
+      const totalIn = validItems.reduce((s, x) => s + x.inQty, 0);
+      const totalEmpty = validItems.reduce((s, x) => s + x.emptyReturn, 0);
+
+      newReqPayload = {
+        requestType: 'supplier',
+        requesterName: supPerson,
+        phone: supPhone,
+        department: supName,
+        gasId: validItems[0].gasId,
+        quantity: totalIn,
+        emptyReturn: totalEmpty,
+        items: validItems,
+        exchangeType: 'supplier_delivery',
+        exchangeLabel: `Nhập NCC (${validItems.length} loại khí)`,
+        hasVoucher: null,
+        voucherNo: '',
+        photos: [...evidencePhotos],
+        note
+      };
+    }
 
     isSubmitting = true;
-    const origBtnText = submitBtn.textContent;
     submitBtn.disabled = true;
+    const origText = submitBtn.textContent;
     submitBtn.textContent = 'Đang gửi yêu cầu...';
 
     try {
-      // Reload latest state before writing to avoid overwriting concurrent changes
       const latest = await DDCStore.loadDB();
       state = latest.state;
 
-      if (isCustomDept && !(state.departments || []).includes(department)) {
-        state.departments = [...(state.departments || []), department];
+      if (currentMode === 'production' && deptSelect.value === '__OTHER__' && !state.departments.includes(newReqPayload.department)) {
+        state.departments.push(newReqPayload.department);
       }
 
       const newReq = {
         id: DDCStore.nextId('DN', state.requests || []),
-        requesterName,
-        department,
-        gasId,
-        quantity,
-        emptyReturn,
-        note,
+        ...newReqPayload,
         status: 'pending',
         createdAt: new Date().toISOString(),
         requestDate: DDCStore.todayISO(),
@@ -306,54 +710,56 @@
 
       state.requests = [newReq, ...(state.requests || [])];
       const saveRes = await DDCStore.saveDB(state, 'new_request');
-      saveProfile(requesterName, department);
-
       if (!saveRes.ok) {
-        successBanner.style.display = 'none';
-        const errDetail = saveRes.error ? ` (${saveRes.error})` : '';
         DDCStore.showToast(
-          `Không thể gửi đề nghị lên Google Sheets${errDetail}. Yêu cầu CHƯA tới kho — vui lòng kiểm tra mạng và gửi lại!`,
+          `Không lưu được lên Google Sheets: ${saveRes.error || 'Đang mất kết nối'}. Vui lòng thử lại.`,
           'error'
         );
-        renderRecentRequests();
         return;
       }
 
-      const gas = DDCStore.getGasById(state, gasId);
+      if (currentMode === 'production') {
+        saveProfile(newReq.requesterName, newReq.phone, newReq.department);
+      }
+
       successBanner.style.display = 'block';
       successBanner.innerHTML = `
         <strong>Đã gửi yêu cầu ${DDCStore.escapeHTML(newReq.id)} thành công!</strong><br/>
-        Người nhận: <strong>${DDCStore.escapeHTML(requesterName)}</strong> (${DDCStore.escapeHTML(department)}) ·
-        <strong>${quantity} ${DDCStore.escapeHTML(gas.unit || 'chai')} ${DDCStore.escapeHTML(gas.name)}</strong>.<br/>
-        Yêu cầu đã chuyển tới <strong>App Quản lý</strong>. Khi kho bấm duyệt, Bot Zalo sẽ tự động báo lên nhóm.
+        Loại: <strong>${DDCStore.escapeHTML(newReq.exchangeLabel)}</strong> ·
+        Người gửi: <strong>${DDCStore.escapeHTML(newReq.requesterName)}</strong> (${DDCStore.escapeHTML(newReq.phone)})
+        ${newReq.photos.length ? ` · Đã đính kèm <strong>${newReq.photos.length} ảnh minh chứng</strong>` : ''}.
       `;
 
-      if (isCustomDept) {
-        deptCustom.value = '';
-        deptCustom.style.display = 'none';
-        deptCustom.required = false;
-        renderDepartments(true);
-        if ((state.departments || []).includes(department)) {
-          deptSelect.value = department;
-        }
+      // Reset inputs cleanly
+      evidencePhotos = [];
+      renderPhotoPreviews();
+      noteInput.value = '';
+      voucherNoInput.value = '';
+      if (currentMode === 'production') {
+        qtyInput.value = 1;
+        emptyInput.value = 1;
+        updateAutoDetectionUI();
+      } else {
+        supplierRows = state.gases[0] ? [{ gasId: state.gases[0].id, inQty: 10, emptyReturn: 0 }] : [];
+        renderSupplierRows();
       }
 
-      qtyInput.value = 1;
-      emptyInput.value = 0;
-      noteInput.value = '';
       DDCStore.showToast(`Đã gửi đề nghị ${newReq.id} tới kho khí!`, 'success');
       await refresh();
     } finally {
       isSubmitting = false;
       submitBtn.disabled = false;
-      submitBtn.textContent = origBtnText;
+      submitBtn.textContent = origText;
     }
   });
 
-  // Prefill saved name
+  // Prefill saved profile
   const profile = loadSavedProfile();
   if (profile.name) nameInput.value = profile.name;
+  if (profile.phone) phoneInput.value = profile.phone;
 
+  updateAutoDetectionUI();
+  updateVoucherOptionUI();
   DDCStore.onSync(refresh);
   refresh();
   setInterval(refresh, 4000);
