@@ -368,12 +368,39 @@
     );
   }
 
+  const PHOTO_TTL_MS = 7 * 24 * 60 * 60 * 1000; // Tự động xóa ảnh sau 7 ngày
+
+  function isPhotoExpired(record) {
+    const tsRaw = record && (record.photosSavedAt || record.createdAt || record.date);
+    if (!tsRaw) return false;
+    const ms = Date.parse(tsRaw);
+    if (!Number.isFinite(ms)) return false;
+    return Date.now() - ms > PHOTO_TTL_MS;
+  }
+
+  function pruneExpiredPhotos(obj) {
+    if (!obj || typeof obj !== 'object') return obj;
+    for (const arrName of ['requests', 'transactions']) {
+      const list = obj[arrName];
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        if (!item || !Array.isArray(item.photos) || item.photos.length === 0) continue;
+        if (isPhotoExpired(item)) {
+          item.photos = [];
+          item.photosExpired = true;
+        }
+      }
+    }
+    return obj;
+  }
+
   function normalizeState(obj) {
     if (!Number.isFinite(Number(obj.revision)) || Number(obj.revision) < 1) {
       obj.revision = 1;
     } else {
       obj.revision = Number(obj.revision);
     }
+    pruneExpiredPhotos(obj);
     return obj;
   }
 
@@ -690,6 +717,7 @@
   }
 
   async function saveDB(state, reason = 'update', options = {}) {
+    pruneExpiredPhotos(state);
     const sheetsUrl = getSheetsUrl();
     const expectedRevision = Number.isFinite(Number(state.revision)) ? Number(state.revision) : 0;
     state.revision = expectedRevision + 1;
@@ -928,7 +956,9 @@
     exchangeLabel,
     hasVoucher,
     voucherNo,
+    photoCount,
     supplierItems,
+    productionItems,
     txId,
     requestId,
     timeStr,
@@ -937,15 +967,21 @@
     if (requestType === 'supplier' && Array.isArray(supplierItems) && supplierItems.length) {
       const lines = [
         `🚚 [THÔNG BÁO NHẬP KHÍ NCC — DDC GAS CONTROL]`,
-        `✅ Đã duyệt nhập kho từ Nhà cung cấp`,
+        `✅ Thủ kho đã nhập kho trực tiếp từ Nhà cung cấp`,
         `────────────────────`,
         `🏢 Nhà cung cấp: ${department}`,
         `👤 Người giao/nhận: ${requesterName}${phone ? ` (${phone})` : ''}`
       ];
+      if (voucherNo) {
+        lines.push(`📄 Số phiếu nhập kho: ${voucherNo}`);
+      }
       for (const it of supplierItems) {
         lines.push(`• ${it.gasName}: Nhập +${it.inQty} ${it.unit || 'chai'} đầy | Trả ${it.emptyReturn} vỏ`);
       }
-      lines.push(`🔖 Mã phiếu: ${txId || '-'} (Đề nghị: ${requestId || '-'})`);
+      if (safeNum(photoCount) > 0) {
+        lines.push(`📷 Ảnh minh chứng: ${photoCount} ảnh`);
+      }
+      lines.push(`🔖 Mã giao dịch: ${txId || '-'}`);
       lines.push(`🕒 Thời gian: ${timeStr || nowTimeHM()} · ${dateStr || formatDateVN(todayISO())}`);
       return lines.join('\n');
     }
@@ -955,17 +991,28 @@
       `✅ Đã duyệt${exchangeLabel ? ` · ${exchangeLabel}` : ''}`,
       `────────────────────`,
       `👤 Người đổi khí: ${requesterName}${phone ? ` (${phone})` : ''}`,
-      `🏭 Bộ phận: ${department}`,
-      `🧯 Loại khí: ${gasName}`,
-      `📦 Lấy khí mới: ${safeNum(quantity)} ${unit || 'chai'}`
+      `🏭 Bộ phận: ${department}`
     ];
-    if (safeNum(emptyReturn) > 0) {
-      lines.push(`♻️ Trả vỏ rỗng: ${emptyReturn} vỏ`);
+
+    if (Array.isArray(productionItems) && productionItems.length > 0) {
+      for (const it of productionItems) {
+        lines.push(`• ${it.gasName}: Lấy ${safeNum(it.fullQty)} ${it.unit || 'chai'} đầy | Trả ${safeNum(it.emptyReturn)} vỏ`);
+      }
+    } else {
+      lines.push(`🧯 Loại khí: ${gasName}`);
+      lines.push(`📦 Lấy khí mới: ${safeNum(quantity)} ${unit || 'chai'}`);
+      if (safeNum(emptyReturn) > 0) {
+        lines.push(`♻️ Trả vỏ rỗng: ${emptyReturn} vỏ`);
+      }
     }
-    if (hasVoucher === true) {
-      lines.push(`📄 Phiếu yêu cầu: Đã có${voucherNo ? ` (${voucherNo})` : ''}`);
+
+    if (voucherNo) {
+      lines.push(`📄 Số phiếu YC xuất kho: ${voucherNo}`);
     } else if (hasVoucher === false) {
-      lines.push(`📄 Phiếu yêu cầu: Chưa có (nợ phiếu)`);
+      lines.push(`📄 Phiếu YC xuất kho: Chưa có (nợ phiếu)`);
+    }
+    if (safeNum(photoCount) > 0) {
+      lines.push(`📷 Ảnh minh chứng: ${photoCount} ảnh`);
     }
     lines.push(`🔖 Mã phiếu: ${txId || '-'} (Đề nghị: ${requestId || '-'})`);
     lines.push(`🕒 Thời gian: ${timeStr || nowTimeHM()} · ${dateStr || formatDateVN(todayISO())}`);

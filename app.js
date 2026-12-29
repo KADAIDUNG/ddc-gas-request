@@ -1,38 +1,31 @@
 (function () {
   const PROFILE_KEY = 'ddc_requester_profile_v2';
-  const MAX_PHOTOS = 3;
+  const MAX_PHOTOS = 5;
 
   let state = null;
-  let currentMode = 'production'; // production | supplier
-  let selectedGasId = '';
   let lastDeptSignature = '';
+  let lastGasSignature = '';
   let isSubmitting = false;
   let isRefreshing = false;
   let historyScope = 'mine'; // mine | all
-  let evidencePhotos = []; // Array of compressed JPEG data URLs
-  let supplierRows = []; // Array of { gasId, inQty, emptyReturn }
+  let evidencePhotos = [];
+  let workerRows = []; // [{ gasId, fullQty, emptyReturn }]
 
   const form = document.getElementById('request-form');
   const nameInput = document.getElementById('req-name');
   const phoneInput = document.getElementById('req-phone');
   const deptSelect = document.getElementById('req-dept');
   const deptCustom = document.getElementById('req-dept-custom');
-  const gasGrid = document.getElementById('gas-choice-grid');
-  const gasHidden = document.getElementById('req-gas-id');
-  const qtyInput = document.getElementById('req-qty');
-  const emptyInput = document.getElementById('req-empty');
+  const itemsContainer = document.getElementById('worker-items-container');
   const voucherWrap = document.getElementById('voucher-status-wrap');
   const voucherNoInput = document.getElementById('req-voucher-no');
-  const supNameInput = document.getElementById('sup-name');
-  const supPersonInput = document.getElementById('sup-person');
-  const supPhoneInput = document.getElementById('sup-phone');
-  const supContainer = document.getElementById('supplier-items-container');
   const noteInput = document.getElementById('req-note');
   const submitBtn = document.getElementById('btn-submit');
   const syncBadge = document.getElementById('sync-badge');
   const recentContainer = document.getElementById('recent-requests');
   const successBanner = document.getElementById('success-banner');
   const photoPreviewGrid = document.getElementById('photo-preview-grid');
+  const photoCountLabel = document.getElementById('photo-count-label');
   const lightbox = document.getElementById('photo-lightbox');
   const lightboxImg = document.getElementById('lightbox-img');
 
@@ -59,45 +52,57 @@
     return /^(\+84|0)\d{8,10}$/.test(clean);
   }
 
-  /* ================= AUTO-DETECT EXCHANGE TYPE & VOUCHER AUTO-HIDE ================= */
-  function detectExchangeInfo(fullQty, emptyQty) {
-    const f = Math.max(0, parseInt(fullQty, 10) || 0);
-    const e = Math.max(0, parseInt(emptyQty, 10) || 0);
-    if (f === 0 && e > 0) {
+  /* ================= AUTO-DETECTION & VOUCHER AUTO-HIDE ================= */
+  function detectExchangeInfoFromRows(rows) {
+    let totalFull = 0;
+    let totalEmpty = 0;
+    for (const r of rows || []) {
+      totalFull += Math.max(0, parseInt(r.fullQty, 10) || 0);
+      totalEmpty += Math.max(0, parseInt(r.emptyReturn, 10) || 0);
+    }
+    if (totalFull === 0 && totalEmpty > 0) {
       return {
         code: 'return_only',
         css: 'type-return-only',
         label: 'Chỉ trả vỏ rỗng',
         title: '♻️ Nhận diện: Chỉ trả vỏ rỗng (không lấy khí mới)',
-        detail: `Trả ${e} vỏ rỗng · Tự động ẩn mục Phiếu yêu cầu xuất kho`
+        detail: `Tổng trả ${totalEmpty} vỏ · Tự động ẩn mục Số phiếu yêu cầu xuất kho`,
+        totalFull,
+        totalEmpty
       };
     }
-    if (f > 0 && e === 0) {
+    if (totalFull > 0 && totalEmpty === 0) {
       return {
         code: 'new_only',
         css: 'type-new-only',
         label: 'Lấy mới không trả vỏ',
         title: '⬆️ Nhận diện: Lấy khí mới (không trả vỏ)',
-        detail: `Cấp ${f} chai đầy · Chưa trả vỏ (chênh lệch +${f} vỏ)`
+        detail: `Tổng lấy ${totalFull} đầy · Chưa trả vỏ (chênh +${totalFull})`,
+        totalFull,
+        totalEmpty
       };
     }
-    if (f > 0 && e === f) {
+    if (totalFull > 0 && totalFull === totalEmpty) {
       return {
         code: 'exchange_1_1',
         css: 'type-exchange',
         label: 'Đổi vỏ 1-1',
         title: '🔄 Nhận diện: Đổi vỏ 1-1 cân bằng',
-        detail: `Cấp ${f} chai đầy · Trả ${e} vỏ rỗng`
+        detail: `Tổng lấy ${totalFull} đầy · Trả ${totalEmpty} vỏ rỗng`,
+        totalFull,
+        totalEmpty
       };
     }
-    if (f > 0 && e > 0) {
-      const diff = f - e;
+    if (totalFull > 0 && totalEmpty > 0) {
+      const diff = totalFull - totalEmpty;
       return {
         code: 'exchange_diff',
         css: 'type-mismatch',
         label: 'Đổi khí lệch vỏ',
         title: '🔄 Nhận diện: Đổi khí có chênh lệch vỏ',
-        detail: `Cấp ${f} chai đầy · Trả ${e} vỏ rỗng (chênh ${diff > 0 ? '+' + diff : diff} vỏ)`
+        detail: `Tổng lấy ${totalFull} đầy · Trả ${totalEmpty} vỏ (chênh ${diff > 0 ? '+' + diff : diff})`,
+        totalFull,
+        totalEmpty
       };
     }
     return {
@@ -105,127 +110,103 @@
       css: 'type-new-only',
       label: 'Chưa nhập số lượng',
       title: '⚠️ Vui lòng nhập số lượng lấy mới hoặc trả vỏ > 0',
-      detail: 'Ít nhất 1 trong 2 ô phải lớn hơn 0'
+      detail: 'Ít nhất 1 loại khí có số lượng > 0',
+      totalFull: 0,
+      totalEmpty: 0
     };
   }
 
   function updateAutoDetectionUI() {
-    const info = detectExchangeInfo(qtyInput.value, emptyInput.value);
+    const info = detectExchangeInfoFromRows(workerRows);
     const box = document.getElementById('auto-detect-box');
     box.className = `detect-box ${info.css}`;
     document.getElementById('auto-detect-title').textContent = info.title;
     document.getElementById('auto-detect-detail').textContent = info.detail;
-
-    // Requirement #4: Tự động ẩn phần Phiếu yêu cầu xuất kho nếu chỉ trả vỏ không
-    const isReturnOnly = info.code === 'return_only';
-    voucherWrap.style.display = isReturnOnly ? 'none' : 'flex';
+    voucherWrap.style.display = info.code === 'return_only' ? 'none' : 'flex';
   }
 
-  function updateVoucherOptionUI() {
-    const val = (form.querySelector('input[name="hasVoucher"]:checked') || {}).value || 'yes';
-    document.getElementById('opt-has-voucher').classList.toggle('selected', val === 'yes');
-    document.getElementById('opt-no-voucher').classList.toggle('selected', val === 'no');
-    voucherNoInput.style.display = val === 'yes' ? 'block' : 'none';
-  }
-
-  /* ================= MODE SWITCH (PRODUCTION vs SUPPLIER) ================= */
-  function setMode(mode) {
-    currentMode = mode;
-    document.querySelectorAll('.mode-tab').forEach((b) => {
-      b.classList.toggle('active', b.dataset.mode === mode);
-    });
-    const isProd = mode === 'production';
-    document.getElementById('section-production').style.display = isProd ? 'block' : 'none';
-    document.getElementById('section-supplier').style.display = isProd ? 'none' : 'block';
-
-    nameInput.required = isProd;
-    phoneInput.required = isProd;
-    deptSelect.required = isProd;
-    deptCustom.required = isProd && deptSelect.value === '__OTHER__';
-
-    supNameInput.required = !isProd;
-    supPersonInput.required = !isProd;
-    supPhoneInput.required = !isProd;
-
-    submitBtn.textContent = isProd
-      ? 'Gửi yêu cầu đổi / cấp khí về kho'
-      : 'Gửi phiếu nhận khí từ Nhà cung cấp';
-
-    if (!isProd && supplierRows.length === 0 && state && state.gases && state.gases.length) {
-      supplierRows = [{ gasId: state.gases[0].id, inQty: 10, emptyReturn: 0 }];
-      renderSupplierRows();
-    }
-  }
-
-  document.querySelectorAll('.mode-tab').forEach((btn) => {
-    btn.addEventListener('click', () => setMode(btn.dataset.mode));
-  });
-
-  /* ================= SUPPLIER MULTI-GAS ROWS ================= */
-  function renderSupplierRows() {
-    if (!state || !state.gases) return;
+  /* ================= MULTI-GAS WORKER ROWS ================= */
+  function renderWorkerRows(force = false) {
+    if (!state || !state.gases || !state.gases.length) return;
     const gases = state.gases;
-    if (!supplierRows.length && gases.length) {
-      supplierRows.push({ gasId: gases[0].id, inQty: 10, emptyReturn: 0 });
+    const today = DDCStore.todayISO();
+    const gasSig = gases.map((g) => `${g.id}:${DDCStore.computeStockOnDate(state, g.id, today).closingFull}`).join('|');
+
+    if (!workerRows.length) {
+      workerRows = [{ gasId: gases[0].id, fullQty: 1, emptyReturn: 1 }];
     }
-    supContainer.innerHTML = supplierRows
+    // Avoid rebuilding while user is focused inside rows unless forced
+    if (!force && gasSig === lastGasSignature && itemsContainer.children.length === workerRows.length) {
+      return;
+    }
+    if (!force && itemsContainer.contains(document.activeElement)) {
+      return;
+    }
+    lastGasSignature = gasSig;
+
+    itemsContainer.innerHTML = workerRows
       .map((row, idx) => {
-        const options = gases
-          .map(
-            (g) =>
-              `<option value="${DDCStore.escapeHTML(g.id)}" ${g.id === row.gasId ? 'selected' : ''}>${DDCStore.escapeHTML(g.name)} (${DDCStore.escapeHTML(g.unit || 'chai')})</option>`
-          )
+        const opts = gases
+          .map((g) => {
+            const s = DDCStore.computeStockOnDate(state, g.id, today);
+            return `<option value="${DDCStore.escapeHTML(g.id)}" ${g.id === row.gasId ? 'selected' : ''}>${DDCStore.escapeHTML(g.name)} (Tồn: ${s.closingFull} ${DDCStore.escapeHTML(g.unit || 'chai')})</option>`;
+          })
           .join('');
         return `
-          <div class="supplier-item-row" data-row-idx="${idx}">
-            <div class="form-group sup-gas-col">
+          <div class="gas-item-row" data-row-idx="${idx}">
+            <div class="form-group gas-select-col">
               <label class="form-label">Loại khí #${idx + 1}</label>
-              <select class="form-control sup-row-gas">${options}</select>
+              <select class="form-control wk-row-gas">${opts}</select>
             </div>
             <div class="form-group">
-              <label class="form-label">Nhập mới (đầy)</label>
-              <input type="number" min="0" max="2000" value="${row.inQty}" class="form-control tabular sup-row-in" />
+              <label class="form-label">Lấy mới (đầy)</label>
+              <input type="number" min="0" max="500" value="${row.fullQty}" class="form-control tabular wk-row-full" />
             </div>
             <div class="form-group">
               <label class="form-label">Trả vỏ rỗng</label>
-              <input type="number" min="0" max="2000" value="${row.emptyReturn}" class="form-control tabular sup-row-empty" />
+              <input type="number" min="0" max="500" value="${row.emptyReturn}" class="form-control tabular wk-row-empty" />
             </div>
             <div>
-              <button type="button" class="btn btn-danger-outline btn-sm sup-row-del" title="Xóa dòng" ${supplierRows.length <= 1 ? 'disabled' : ''}>✕</button>
+              <button type="button" class="btn btn-danger-outline btn-sm wk-row-del" title="Xóa dòng" ${workerRows.length <= 1 ? 'disabled' : ''}>✕</button>
             </div>
           </div>
         `;
       })
       .join('');
 
-    supContainer.querySelectorAll('.supplier-item-row').forEach((el) => {
+    itemsContainer.querySelectorAll('.gas-item-row').forEach((el) => {
       const idx = parseInt(el.dataset.rowIdx, 10);
-      el.querySelector('.sup-row-gas').addEventListener('change', (ev) => {
-        supplierRows[idx].gasId = ev.target.value;
+      el.querySelector('.wk-row-gas').addEventListener('change', (ev) => {
+        workerRows[idx].gasId = ev.target.value;
       });
-      el.querySelector('.sup-row-in').addEventListener('input', (ev) => {
-        supplierRows[idx].inQty = Math.max(0, parseInt(ev.target.value, 10) || 0);
+      el.querySelector('.wk-row-full').addEventListener('input', (ev) => {
+        workerRows[idx].fullQty = Math.min(500, Math.max(0, parseInt(ev.target.value, 10) || 0));
+        updateAutoDetectionUI();
       });
-      el.querySelector('.sup-row-empty').addEventListener('input', (ev) => {
-        supplierRows[idx].emptyReturn = Math.max(0, parseInt(ev.target.value, 10) || 0);
+      el.querySelector('.wk-row-empty').addEventListener('input', (ev) => {
+        workerRows[idx].emptyReturn = Math.min(500, Math.max(0, parseInt(ev.target.value, 10) || 0));
+        updateAutoDetectionUI();
       });
-      el.querySelector('.sup-row-del').addEventListener('click', () => {
-        if (supplierRows.length <= 1) return;
-        supplierRows.splice(idx, 1);
-        renderSupplierRows();
+      el.querySelector('.wk-row-del').addEventListener('click', () => {
+        if (workerRows.length <= 1) return;
+        workerRows.splice(idx, 1);
+        renderWorkerRows(true);
+        updateAutoDetectionUI();
       });
     });
+
+    updateAutoDetectionUI();
   }
 
-  document.getElementById('btn-add-sup-row').addEventListener('click', () => {
+  document.getElementById('btn-add-gas-row').addEventListener('click', () => {
     const gases = (state && state.gases) || [];
-    const used = new Set(supplierRows.map((r) => r.gasId));
+    const used = new Set(workerRows.map((r) => r.gasId));
     const nextGas = gases.find((g) => !used.has(g.id)) || gases[0];
-    supplierRows.push({ gasId: nextGas ? nextGas.id : '', inQty: 0, emptyReturn: 0 });
-    renderSupplierRows();
+    workerRows.push({ gasId: nextGas ? nextGas.id : '', fullQty: 1, emptyReturn: 1 });
+    renderWorkerRows(true);
   });
 
-  /* ================= CAMERA / PHOTO COMPRESSION ================= */
+  /* ================= CAMERA / PHOTO COMPRESSION (MAX 5) ================= */
   function compressImageFile(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -234,7 +215,7 @@
         const img = new Image();
         img.onerror = () => reject(new Error('File không phải ảnh hợp lệ.'));
         img.onload = () => {
-          const MAX_W = 800;
+          const MAX_W = 720;
           let w = img.width;
           let h = img.height;
           if (w > MAX_W) {
@@ -246,7 +227,7 @@
           canvas.height = h;
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', 0.65));
+          resolve(canvas.toDataURL('image/jpeg', 0.62));
         };
         img.src = reader.result;
       };
@@ -273,6 +254,7 @@
   }
 
   function renderPhotoPreviews() {
+    photoCountLabel.textContent = `${evidencePhotos.length}/${MAX_PHOTOS}`;
     photoPreviewGrid.innerHTML = evidencePhotos
       .map(
         (src, i) => `
@@ -310,7 +292,7 @@
     ev.target.value = '';
   });
 
-  /* ================= RENDER CATALOGS & HISTORY ================= */
+  /* ================= RENDER DEPARTMENTS & WORKER-ONLY HISTORY ================= */
   function renderDepartments() {
     const depts = state.departments || [];
     const signature = JSON.stringify(depts);
@@ -328,44 +310,12 @@
     if (targetVal === '__OTHER__') {
       deptSelect.value = '__OTHER__';
       deptCustom.style.display = 'block';
-      deptCustom.required = currentMode === 'production';
+      deptCustom.required = true;
     } else if (targetVal && depts.includes(targetVal)) {
       deptSelect.value = targetVal;
       deptCustom.style.display = 'none';
       deptCustom.required = false;
     }
-  }
-
-  function renderGasChoices() {
-    const today = DDCStore.todayISO();
-    const gases = state.gases || [];
-    if (!selectedGasId || !gases.some((g) => g.id === selectedGasId)) {
-      selectedGasId = gases[0] ? gases[0].id : '';
-    }
-    gasHidden.value = selectedGasId;
-
-    gasGrid.innerHTML = gases
-      .map((g) => {
-        const stock = DDCStore.computeStockOnDate(state, g.id, today);
-        const isSelected = g.id === selectedGasId;
-        return `
-          <div class="gas-choice ${isSelected ? 'selected' : ''}" data-gas-id="${DDCStore.escapeHTML(g.id)}">
-            <div class="gas-choice-name">${DDCStore.escapeHTML(g.name)}</div>
-            <div class="gas-choice-meta tabular">
-              Tồn đầy: <strong>${stock.closingFull}</strong> · Vỏ: <strong>${stock.closingEmpty}</strong> ${DDCStore.escapeHTML(g.unit || 'chai')}
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-
-    gasGrid.querySelectorAll('.gas-choice').forEach((card) => {
-      card.addEventListener('click', () => {
-        selectedGasId = card.dataset.gasId;
-        gasHidden.value = selectedGasId;
-        renderGasChoices();
-      });
-    });
   }
 
   function renderStatusBadge(status) {
@@ -386,13 +336,25 @@
     return `<span class="badge ${info.cls}">${DDCStore.escapeHTML(info.text)}</span>`;
   }
 
+  function getRequestItems(r) {
+    if (Array.isArray(r.items) && r.items.length) {
+      return r.items.map((it) => ({
+        gasId: it.gasId,
+        fullQty: Number(it.fullQty != null ? it.fullQty : it.quantity || 0),
+        emptyReturn: Number(it.emptyReturn || 0)
+      }));
+    }
+    return [{ gasId: r.gasId, fullQty: Number(r.quantity || 0), emptyReturn: Number(r.emptyReturn || 0) }];
+  }
+
   function renderRecentRequests() {
-    const allReqs = state.requests || [];
+    // STRICTLY WORKER-ONLY: loại bỏ hoàn toàn phiếu của thủ kho / NCC
+    const workerReqs = (state.requests || []).filter((r) => r && r.requestType !== 'supplier');
     const myPhone = normalizePhone(phoneInput.value || loadSavedProfile().phone || '');
     const myName = (nameInput.value || loadSavedProfile().name || '').trim().toLowerCase();
     const q = (document.getElementById('history-search').value || '').trim().toLowerCase();
 
-    const filtered = allReqs.filter((r) => {
+    const filtered = workerReqs.filter((r) => {
       if (historyScope === 'mine') {
         const rPhone = normalizePhone(r.phone || '');
         const rName = String(r.requesterName || '').trim().toLowerCase();
@@ -403,26 +365,20 @@
         }
       }
       if (!q) return true;
-      const itemsText = Array.isArray(r.items)
-        ? r.items.map((it) => DDCStore.getGasById(state, it.gasId).name).join(' ')
-        : DDCStore.getGasById(state, r.gasId).name;
+      const itemsText = getRequestItems(r)
+        .map((it) => DDCStore.getGasById(state, it.gasId).name)
+        .join(' ');
       const hay = `${r.id} ${r.requesterName} ${r.phone || ''} ${r.department} ${itemsText} ${r.exchangeLabel || ''} ${r.voucherNo || ''}`.toLowerCase();
       return hay.includes(q);
     });
 
-    // Update personal reconciliation counters
     let totalFull = 0;
     let totalEmpty = 0;
     for (const r of filtered) {
       if (r.status === 'rejected') continue;
-      if (r.requestType === 'supplier' && Array.isArray(r.items)) {
-        for (const it of r.items) {
-          totalFull += Number(it.inQty || 0);
-          totalEmpty += Number(it.emptyReturn || 0);
-        }
-      } else {
-        totalFull += Number(r.quantity || 0);
-        totalEmpty += Number(r.emptyReturn || 0);
+      for (const it of getRequestItems(r)) {
+        totalFull += Number(it.fullQty || 0);
+        totalEmpty += Number(it.emptyReturn || 0);
       }
     }
     const diff = totalFull - totalEmpty;
@@ -435,34 +391,28 @@
 
     if (!filtered.length) {
       recentContainer.innerHTML =
-        `<div class="empty-state"><strong>Chưa có lịch sử phù hợp</strong>${historyScope === 'mine' ? 'Nhập SĐT hoặc gửi yêu cầu đầu tiên để đối chiếu lịch sử của bạn.' : 'Chưa có yêu cầu nào được gửi.'}</div>`;
+        `<div class="empty-state"><strong>Chưa có lịch sử phù hợp</strong>${historyScope === 'mine' ? 'Nhập SĐT hoặc gửi yêu cầu đầu tiên để đối chiếu lịch sử của bạn.' : 'Chưa có yêu cầu đổi trả khí nào.'}</div>`;
       return;
     }
 
     recentContainer.innerHTML = filtered.slice(0, 30)
       .map((r) => {
-        const isSup = r.requestType === 'supplier';
-        let detailLines = '';
-        if (isSup && Array.isArray(r.items)) {
-          detailLines = r.items
-            .map((it) => {
-              const g = DDCStore.getGasById(state, it.gasId);
-              return `• <strong>${DDCStore.escapeHTML(g.name)}</strong>: Nhập <strong>+${it.inQty}</strong> đầy · Trả <strong>${it.emptyReturn}</strong> vỏ`;
-            })
-            .join('<br/>');
-        } else {
-          const gas = DDCStore.getGasById(state, r.gasId);
-          detailLines = `Bộ phận: <strong>${DDCStore.escapeHTML(r.department)}</strong> · <strong>${DDCStore.escapeHTML(gas.name)}</strong> · Lấy mới: <strong>${r.quantity || 0}</strong> · Trả vỏ: <strong>${r.emptyReturn || 0}</strong>`;
-        }
+        const items = getRequestItems(r);
+        const detailLines = items
+          .map((it) => {
+            const g = DDCStore.getGasById(state, it.gasId);
+            return `• <strong>${DDCStore.escapeHTML(g.name)}</strong>: Lấy <strong>${it.fullQty}</strong> ${DDCStore.escapeHTML(g.unit || 'chai')} · Trả <strong>${it.emptyReturn}</strong> vỏ`;
+          })
+          .join('<br/>');
 
         const exchangeBadge = r.exchangeLabel
           ? `<span class="badge badge-neutral">${DDCStore.escapeHTML(r.exchangeLabel)}</span>`
           : '';
         const voucherBadge =
-          !isSup && r.exchangeType !== 'return_only' && r.hasVoucher !== undefined
-            ? r.hasVoucher
-              ? `<span class="badge badge-approved">Đã có phiếu${r.voucherNo ? ': ' + DDCStore.escapeHTML(r.voucherNo) : ''}</span>`
-              : '<span class="badge badge-pending">Chưa có phiếu</span>'
+          r.exchangeType !== 'return_only'
+            ? r.voucherNo
+              ? `<span class="badge badge-approved">Phiếu YC: ${DDCStore.escapeHTML(r.voucherNo)}</span>`
+              : '<span class="badge badge-pending">Chưa có số phiếu YC</span>'
             : '';
 
         const photos = Array.isArray(r.photos) ? r.photos : [];
@@ -473,13 +423,15 @@
                   `<div class="photo-thumb" style="width:54px;height:54px;"><img src="${DDCStore.escapeHTML(src)}" alt="Ảnh ${idx + 1}" class="history-photo-img" /></div>`
               )
               .join('')}</div>`
+          : r.photosExpired
+          ? '<div class="req-item-sub"><em>(Ảnh minh chứng đã tự động xóa sau 7 ngày)</em></div>'
           : '';
 
         return `
           <div class="req-item">
             <div class="req-item-top">
               <span class="req-item-main">
-                ${DDCStore.escapeHTML(r.id)} · ${isSup ? '🚚 NCC: ' + DDCStore.escapeHTML(r.department) : DDCStore.escapeHTML(r.requesterName)}
+                ${DDCStore.escapeHTML(r.id)} · ${DDCStore.escapeHTML(r.requesterName)}
                 ${r.phone ? `<span class="text-muted" style="font-weight:500;"> (${DDCStore.escapeHTML(r.phone)})</span>` : ''}
               </span>
               <div class="flex items-center gap-2" style="flex-wrap:wrap;">
@@ -489,6 +441,7 @@
                 ${renderZaloBadge(r)}
               </div>
             </div>
+            <div class="req-item-sub">Bộ phận: <strong>${DDCStore.escapeHTML(r.department)}</strong></div>
             <div class="req-item-sub tabular">${detailLines}</div>
             <div class="req-item-sub">
               Lúc ${DDCStore.escapeHTML(r.requestTime || '')} ngày ${DDCStore.escapeHTML(DDCStore.formatDateVN(r.requestDate))}
@@ -527,8 +480,7 @@
         syncBadge.className = 'badge badge-zalo';
       }
       renderDepartments();
-      renderGasChoices();
-      if (currentMode === 'supplier') renderSupplierRows();
+      renderWorkerRows(false);
       renderRecentRequests();
       return res;
     } finally {
@@ -540,40 +492,12 @@
   deptSelect.addEventListener('change', () => {
     if (deptSelect.value === '__OTHER__') {
       deptCustom.style.display = 'block';
-      deptCustom.required = currentMode === 'production';
+      deptCustom.required = true;
       deptCustom.focus();
     } else {
       deptCustom.style.display = 'none';
       deptCustom.required = false;
     }
-  });
-
-  function stepInput(inputEl, delta) {
-    const cur = parseInt(inputEl.value, 10);
-    const next = Math.min(500, Math.max(0, (Number.isFinite(cur) ? cur : 0) + delta));
-    inputEl.value = next;
-    updateAutoDetectionUI();
-  }
-
-  document.getElementById('qty-minus').addEventListener('click', () => stepInput(qtyInput, -1));
-  document.getElementById('qty-plus').addEventListener('click', () => stepInput(qtyInput, 1));
-  document.getElementById('empty-minus').addEventListener('click', () => stepInput(emptyInput, -1));
-  document.getElementById('empty-plus').addEventListener('click', () => stepInput(emptyInput, 1));
-  qtyInput.addEventListener('input', updateAutoDetectionUI);
-  emptyInput.addEventListener('input', updateAutoDetectionUI);
-
-  document.querySelectorAll('.quick-qty button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = document.getElementById(btn.parentElement.dataset.target);
-      if (target) {
-        target.value = btn.dataset.qty;
-        updateAutoDetectionUI();
-      }
-    });
-  });
-
-  form.querySelectorAll('input[name="hasVoucher"]').forEach((r) => {
-    r.addEventListener('change', updateVoucherOptionUI);
   });
 
   document.querySelectorAll('#history-scope-pills button').forEach((btn) => {
@@ -598,88 +522,42 @@
     }
   });
 
-  /* ================= SUBMIT HANDLER ================= */
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (isSubmitting) return;
 
+    const requesterName = nameInput.value.trim();
+    const phone = normalizePhone(phoneInput.value);
+    const department = deptSelect.value === '__OTHER__' ? deptCustom.value.trim() : deptSelect.value.trim();
     const note = noteInput.value.trim();
-    let newReqPayload = null;
 
-    if (currentMode === 'production') {
-      const requesterName = nameInput.value.trim();
-      const phone = normalizePhone(phoneInput.value);
-      const department = deptSelect.value === '__OTHER__' ? deptCustom.value.trim() : deptSelect.value.trim();
-      const gasId = gasHidden.value;
-      const fullQty = parseInt(qtyInput.value, 10) || 0;
-      const emptyQty = parseInt(emptyInput.value, 10) || 0;
+    if (!requesterName) return DDCStore.showToast('Vui lòng nhập họ và tên người đổi khí.', 'error');
+    if (!isValidPhone(phone)) return DDCStore.showToast('Vui lòng nhập số điện thoại hợp lệ (10–11 số).', 'error');
+    if (!department) return DDCStore.showToast('Vui lòng chọn hoặc nhập bộ phận.', 'error');
 
-      if (!requesterName) return DDCStore.showToast('Vui lòng nhập họ và tên người đổi khí.', 'error');
-      if (!isValidPhone(phone)) return DDCStore.showToast('Vui lòng nhập số điện thoại hợp lệ (10–11 số).', 'error');
-      if (!department) return DDCStore.showToast('Vui lòng chọn hoặc nhập bộ phận.', 'error');
-      if (!gasId) return DDCStore.showToast('Vui lòng chọn loại khí.', 'error');
-      if (fullQty < 0 || emptyQty < 0 || fullQty > 500 || emptyQty > 500 || (fullQty === 0 && emptyQty === 0)) {
-        return DDCStore.showToast('Số lượng lấy mới hoặc trả vỏ phải lớn hơn 0 (tối đa 500).', 'error');
+    // Merge duplicate gas rows cleanly and validate
+    const mergedMap = new Map();
+    for (const r of workerRows) {
+      if (!r.gasId) continue;
+      const f = Math.min(500, Math.max(0, parseInt(r.fullQty, 10) || 0));
+      const e = Math.min(500, Math.max(0, parseInt(r.emptyReturn, 10) || 0));
+      if (f === 0 && e === 0) continue;
+      if (mergedMap.has(r.gasId)) {
+        const cur = mergedMap.get(r.gasId);
+        cur.fullQty += f;
+        cur.emptyReturn += e;
+      } else {
+        mergedMap.set(r.gasId, { gasId: r.gasId, fullQty: f, emptyReturn: e });
       }
-
-      const detected = detectExchangeInfo(fullQty, emptyQty);
-      const isReturnOnly = detected.code === 'return_only';
-      const hasVoucherVal = (form.querySelector('input[name="hasVoucher"]:checked') || {}).value === 'yes';
-
-      newReqPayload = {
-        requestType: 'production',
-        requesterName,
-        phone,
-        department,
-        gasId,
-        quantity: fullQty,
-        emptyReturn: emptyQty,
-        exchangeType: detected.code,
-        exchangeLabel: detected.label,
-        hasVoucher: isReturnOnly ? null : hasVoucherVal,
-        voucherNo: !isReturnOnly && hasVoucherVal ? voucherNoInput.value.trim() : '',
-        photos: [...evidencePhotos],
-        note
-      };
-    } else {
-      const supName = supNameInput.value.trim();
-      const supPerson = supPersonInput.value.trim();
-      const supPhone = normalizePhone(supPhoneInput.value);
-      if (!supName) return DDCStore.showToast('Vui lòng nhập tên Nhà cung cấp.', 'error');
-      if (!supPerson) return DDCStore.showToast('Vui lòng nhập tên người giao / tiếp nhận.', 'error');
-      if (!isValidPhone(supPhone)) return DDCStore.showToast('Vui lòng nhập số điện thoại hợp lệ.', 'error');
-
-      const validItems = supplierRows
-        .filter((r) => r.gasId && (Number(r.inQty) > 0 || Number(r.emptyReturn) > 0))
-        .map((r) => ({
-          gasId: r.gasId,
-          inQty: Math.max(0, parseInt(r.inQty, 10) || 0),
-          emptyReturn: Math.max(0, parseInt(r.emptyReturn, 10) || 0)
-        }));
-      if (!validItems.length) {
-        return DDCStore.showToast('Vui lòng nhập ít nhất 1 loại khí có số lượng nhập mới hoặc trả vỏ > 0.', 'error');
-      }
-
-      const totalIn = validItems.reduce((s, x) => s + x.inQty, 0);
-      const totalEmpty = validItems.reduce((s, x) => s + x.emptyReturn, 0);
-
-      newReqPayload = {
-        requestType: 'supplier',
-        requesterName: supPerson,
-        phone: supPhone,
-        department: supName,
-        gasId: validItems[0].gasId,
-        quantity: totalIn,
-        emptyReturn: totalEmpty,
-        items: validItems,
-        exchangeType: 'supplier_delivery',
-        exchangeLabel: `Nhập NCC (${validItems.length} loại khí)`,
-        hasVoucher: null,
-        voucherNo: '',
-        photos: [...evidencePhotos],
-        note
-      };
     }
+    const validItems = Array.from(mergedMap.values());
+    if (!validItems.length) {
+      return DDCStore.showToast('Vui lòng nhập ít nhất 1 loại khí có số lượng lấy mới hoặc trả vỏ > 0.', 'error');
+    }
+
+    const detected = detectExchangeInfoFromRows(validItems);
+    const isReturnOnly = detected.code === 'return_only';
+    const voucherNo = isReturnOnly ? '' : voucherNoInput.value.trim();
 
     isSubmitting = true;
     submitBtn.disabled = true;
@@ -690,15 +568,30 @@
       const latest = await DDCStore.loadDB();
       state = latest.state;
 
-      if (currentMode === 'production' && deptSelect.value === '__OTHER__' && !state.departments.includes(newReqPayload.department)) {
-        state.departments.push(newReqPayload.department);
+      if (deptSelect.value === '__OTHER__' && !state.departments.includes(department)) {
+        state.departments.push(department);
       }
 
+      const nowIso = new Date().toISOString();
       const newReq = {
         id: DDCStore.nextId('DN', state.requests || []),
-        ...newReqPayload,
+        requestType: 'production',
+        requesterName,
+        phone,
+        department,
+        gasId: validItems[0].gasId,
+        quantity: detected.totalFull,
+        emptyReturn: detected.totalEmpty,
+        items: validItems,
+        exchangeType: detected.code,
+        exchangeLabel: validItems.length > 1 ? `${detected.label} (${validItems.length} loại)` : detected.label,
+        hasVoucher: isReturnOnly ? null : Boolean(voucherNo),
+        voucherNo,
+        photos: [...evidencePhotos],
+        photosSavedAt: evidencePhotos.length ? nowIso : null,
+        note,
         status: 'pending',
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
         requestDate: DDCStore.todayISO(),
         requestTime: DDCStore.nowTimeHM(),
         approvedAt: null,
@@ -718,31 +611,22 @@
         return;
       }
 
-      if (currentMode === 'production') {
-        saveProfile(newReq.requesterName, newReq.phone, newReq.department);
-      }
+      saveProfile(requesterName, phone, department);
 
       successBanner.style.display = 'block';
       successBanner.innerHTML = `
         <strong>Đã gửi yêu cầu ${DDCStore.escapeHTML(newReq.id)} thành công!</strong><br/>
         Loại: <strong>${DDCStore.escapeHTML(newReq.exchangeLabel)}</strong> ·
-        Người gửi: <strong>${DDCStore.escapeHTML(newReq.requesterName)}</strong> (${DDCStore.escapeHTML(newReq.phone)})
-        ${newReq.photos.length ? ` · Đã đính kèm <strong>${newReq.photos.length} ảnh minh chứng</strong>` : ''}.
+        Tổng lấy: <strong>${detected.totalFull}</strong> đầy · Trả: <strong>${detected.totalEmpty}</strong> vỏ
+        ${newReq.photos.length ? ` · Đính kèm <strong>${newReq.photos.length} ảnh</strong>` : ''}.
       `;
 
-      // Reset inputs cleanly
       evidencePhotos = [];
       renderPhotoPreviews();
       noteInput.value = '';
       voucherNoInput.value = '';
-      if (currentMode === 'production') {
-        qtyInput.value = 1;
-        emptyInput.value = 1;
-        updateAutoDetectionUI();
-      } else {
-        supplierRows = state.gases[0] ? [{ gasId: state.gases[0].id, inQty: 10, emptyReturn: 0 }] : [];
-        renderSupplierRows();
-      }
+      workerRows = state.gases[0] ? [{ gasId: state.gases[0].id, fullQty: 1, emptyReturn: 1 }] : [];
+      renderWorkerRows(true);
 
       DDCStore.showToast(`Đã gửi đề nghị ${newReq.id} tới kho khí!`, 'success');
       await refresh();
@@ -753,13 +637,10 @@
     }
   });
 
-  // Prefill saved profile
   const profile = loadSavedProfile();
   if (profile.name) nameInput.value = profile.name;
   if (profile.phone) phoneInput.value = profile.phone;
 
-  updateAutoDetectionUI();
-  updateVoucherOptionUI();
   DDCStore.onSync(refresh);
   refresh();
   setInterval(refresh, 4000);
