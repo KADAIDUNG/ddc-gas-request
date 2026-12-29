@@ -420,7 +420,7 @@
           ? `<div class="photo-preview-grid" style="margin-top:6px;">${photos
               .map(
                 (src, idx) =>
-                  `<div class="photo-thumb" style="width:54px;height:54px;"><img src="${DDCStore.escapeHTML(src)}" alt="Ảnh ${idx + 1}" class="history-photo-img" /></div>`
+                  `<div class="photo-thumb" style="width:54px;height:54px;"><img src="${DDCStore.escapeHTML(DDCStore.getPhotoThumbUrl(src))}" data-full-src="${DDCStore.escapeHTML(src)}" alt="Ảnh ${idx + 1}" class="history-photo-img" /></div>`
               )
               .join('')}</div>`
           : r.photosExpired
@@ -565,6 +565,23 @@
     submitBtn.textContent = 'Đang gửi yêu cầu...';
 
     try {
+      let finalPhotos = [];
+      if (evidencePhotos.length > 0) {
+        submitBtn.textContent = `Đang tải ${evidencePhotos.length} ảnh lên Google Drive...`;
+        const upRes = await DDCStore.uploadPhotosToDrive(evidencePhotos, 'CN', (done, total) => {
+          submitBtn.textContent = `Đang tải ảnh lên Drive (${done}/${total})...`;
+        });
+        if (!upRes.ok) {
+          DDCStore.showToast(
+            `Lỗi tải ảnh lên Google Drive: ${upRes.error}. Hãy kiểm tra quyền Drive trên Apps Script.`,
+            'error'
+          );
+          return;
+        }
+        finalPhotos = upRes.urls || [];
+      }
+
+      submitBtn.textContent = 'Đang lưu yêu cầu...';
       const latest = await DDCStore.loadDB();
       state = latest.state;
 
@@ -587,8 +604,8 @@
         exchangeLabel: validItems.length > 1 ? `${detected.label} (${validItems.length} loại)` : detected.label,
         hasVoucher: isReturnOnly ? null : Boolean(voucherNo),
         voucherNo,
-        photos: [...evidencePhotos],
-        photosSavedAt: evidencePhotos.length ? nowIso : null,
+        photos: finalPhotos,
+        photosSavedAt: finalPhotos.length ? nowIso : null,
         note,
         status: 'pending',
         createdAt: nowIso,

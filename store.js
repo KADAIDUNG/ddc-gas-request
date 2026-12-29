@@ -1152,6 +1152,61 @@
       .replace(/'/g, '&#39;');
   }
 
+  function getPhotoThumbUrl(url) {
+    const s = String(url || '').trim();
+    const m = s.match(/drive\.google\.com\/file\/d\/([^/]+)/i);
+    if (m) return `https://drive.google.com/thumbnail?id=${m[1]}&sz=w800`;
+    return s;
+  }
+
+  async function uploadPhotosToDrive(photos, prefix = 'IMG', onProgress) {
+    const list = Array.isArray(photos) ? photos.filter(Boolean) : [];
+    if (!list.length) return { ok: true, urls: [] };
+    const sheetsUrl = getSheetsUrl();
+    if (!sheetsUrl) {
+      return { ok: true, urls: list, localFallback: true };
+    }
+
+    const uploadedUrls = [];
+    const BATCH_SIZE = 4;
+    for (let i = 0; i < list.length; i += BATCH_SIZE) {
+      const batch = list.slice(i, i + BATCH_SIZE);
+      if (typeof onProgress === 'function') {
+        onProgress(Math.min(i + batch.length, list.length), list.length);
+      }
+      try {
+        const res = await fetchWithTimeout(
+          sheetsUrl,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'upload_photos',
+              prefix: `${prefix}_${i + 1}`,
+              photos: batch
+            })
+          },
+          30000
+        );
+        const body = await parseAppsScriptJson(res);
+        if (res.ok && body && body.ok && Array.isArray(body.urls)) {
+          uploadedUrls.push(...body.urls);
+        } else {
+          return {
+            ok: false,
+            error: (body && body.error) || `Lỗi tải ảnh lên Google Drive (HTTP ${res.status}).`
+          };
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          error: (err && err.message) || 'Không thể tải ảnh lên Google Drive.'
+        };
+      }
+    }
+    return { ok: true, urls: uploadedUrls };
+  }
+
   global.DDCStore = {
     todayISO,
     nowTimeHM,
@@ -1165,6 +1220,8 @@
     computeStockOnDate,
     buildZaloMessage,
     dispatchZaloNotification,
+    uploadPhotosToDrive,
+    getPhotoThumbUrl,
     onSync,
     showToast,
     escapeHTML,
