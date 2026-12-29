@@ -133,16 +133,20 @@
     const gasSig = gases.map((g) => `${g.id}:${DDCStore.computeStockOnDate(state, g.id, today).closingFull}`).join('|');
 
     if (!workerRows.length) {
-      workerRows = [{ gasId: gases[0].id, fullQty: 1, emptyReturn: 1 }];
+      workerRows = [{ gasId: gases[0].id, fullQty: 1, emptyReturn: 1, voucherMode: 'none', voucherQty: 0, voucherNo: '' }];
     }
+    const vSig = (state.vouchers || []).map((v) => `${v.id}:${v.handedOverAt ? 1 : 0}`).join(',');
+    const fullSig = `${gasSig}||${vSig}`;
     // Avoid rebuilding while user is focused inside rows unless forced
-    if (!force && gasSig === lastGasSignature && itemsContainer.children.length === workerRows.length) {
+    if (!force && fullSig === lastGasSignature && itemsContainer.children.length === workerRows.length) {
       return;
     }
     if (!force && itemsContainer.contains(document.activeElement)) {
       return;
     }
-    lastGasSignature = gasSig;
+    lastGasSignature = fullSig;
+
+    const currentDept = deptSelect.value === '__OTHER__' ? deptCustom.value.trim() : deptSelect.value.trim();
 
     itemsContainer.innerHTML = workerRows
       .map((row, idx) => {
@@ -152,6 +156,16 @@
             return `<option value="${DDCStore.escapeHTML(g.id)}" ${g.id === row.gasId ? 'selected' : ''}>${DDCStore.escapeHTML(g.name)} (Tồn: ${s.closingFull} ${DDCStore.escapeHTML(g.unit || 'chai')})</option>`;
           })
           .join('');
+        const availVouchers = DDCStore.getAvailableVouchers(state, row.gasId, currentDept);
+        const vMode = row.voucherMode || 'none';
+        const showVoucherRow = Number(row.fullQty || 0) > 0;
+        const selectedOpenVoucher = availVouchers.find((v) => v.id === vMode);
+        const openLeft = selectedOpenVoucher ? DDCStore.getVoucherLeft(state, selectedOpenVoucher, row.gasId) : 0;
+        const overHint =
+          selectedOpenVoucher && Number(row.fullQty || 0) > openLeft
+            ? `<div class="text-sm" style="color:var(--warn);grid-column:1 / -1;">⚠️ Phiếu ${DDCStore.escapeHTML(selectedOpenVoucher.id)} chỉ còn ${openLeft} — lấy ${row.fullQty} sẽ dùng hết ${openLeft} và ghi thiếu phiếu ${row.fullQty - openLeft}.</div>`
+            : '';
+
         return `
           <div class="gas-item-row" data-row-idx="${idx}">
             <div class="form-group gas-select-col">
@@ -169,6 +183,30 @@
             <div>
               <button type="button" class="btn btn-danger-outline btn-sm wk-row-del" title="Xóa dòng" ${workerRows.length <= 1 ? 'disabled' : ''}>✕</button>
             </div>
+            ${showVoucherRow ? `
+            <div class="form-group" style="grid-column:1 / -1;display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;padding-top:6px;border-top:1px dashed var(--border-strong);">
+              <div class="form-group">
+                <label class="form-label">Chứng từ dòng #${idx + 1}</label>
+                <select class="form-control wk-row-vmode">
+                  <option value="none" ${vMode === 'none' ? 'selected' : ''}>Chưa có phiếu</option>
+                  <option value="new" ${vMode === 'new' ? 'selected' : ''}>Phiếu mới</option>
+                  ${availVouchers.map((v) => {
+                    const l = DDCStore.getVoucherLeft(state, v, row.gasId);
+                    return `<option value="${DDCStore.escapeHTML(v.id)}" ${vMode === v.id ? 'selected' : ''}>${DDCStore.escapeHTML(v.id)} · còn ${l}</option>`;
+                  }).join('')}
+                </select>
+              </div>
+              ${vMode === 'new' ? `
+              <div class="form-group">
+                <label class="form-label">SL trên phiếu</label>
+                <input type="number" min="1" max="500" value="${row.voucherQty || row.fullQty || 1}" class="form-control tabular wk-row-vqty" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Số phiếu (tùy chọn)</label>
+                <input type="text" value="${DDCStore.escapeHTML(row.voucherNo || '')}" placeholder="VD: YC-003" class="form-control wk-row-vno" />
+              </div>` : ''}
+              ${overHint}
+            </div>` : ''}
           </div>
         `;
       })
@@ -178,15 +216,42 @@
       const idx = parseInt(el.dataset.rowIdx, 10);
       el.querySelector('.wk-row-gas').addEventListener('change', (ev) => {
         workerRows[idx].gasId = ev.target.value;
+        workerRows[idx].voucherMode = 'none';
+        renderWorkerRows(true);
       });
       el.querySelector('.wk-row-full').addEventListener('input', (ev) => {
-        workerRows[idx].fullQty = Math.min(500, Math.max(0, parseInt(ev.target.value, 10) || 0));
+        const prev = workerRows[idx].fullQty;
+        const next = Math.min(500, Math.max(0, parseInt(ev.target.value, 10) || 0));
+        workerRows[idx].fullQty = next;
         updateAutoDetectionUI();
+        if ((prev === 0) !== (next === 0)) renderWorkerRows(true);
       });
       el.querySelector('.wk-row-empty').addEventListener('input', (ev) => {
         workerRows[idx].emptyReturn = Math.min(500, Math.max(0, parseInt(ev.target.value, 10) || 0));
         updateAutoDetectionUI();
       });
+      const vModeEl = el.querySelector('.wk-row-vmode');
+      if (vModeEl) {
+        vModeEl.addEventListener('change', (ev) => {
+          workerRows[idx].voucherMode = ev.target.value;
+          if (ev.target.value === 'new' && !workerRows[idx].voucherQty) {
+            workerRows[idx].voucherQty = workerRows[idx].fullQty || 1;
+          }
+          renderWorkerRows(true);
+        });
+      }
+      const vQtyEl = el.querySelector('.wk-row-vqty');
+      if (vQtyEl) {
+        vQtyEl.addEventListener('input', (ev) => {
+          workerRows[idx].voucherQty = Math.min(500, Math.max(0, parseInt(ev.target.value, 10) || 0));
+        });
+      }
+      const vNoEl = el.querySelector('.wk-row-vno');
+      if (vNoEl) {
+        vNoEl.addEventListener('input', (ev) => {
+          workerRows[idx].voucherNo = ev.target.value.trim().toUpperCase();
+        });
+      }
       el.querySelector('.wk-row-del').addEventListener('click', () => {
         if (workerRows.length <= 1) return;
         workerRows.splice(idx, 1);
@@ -202,7 +267,7 @@
     const gases = (state && state.gases) || [];
     const used = new Set(workerRows.map((r) => r.gasId));
     const nextGas = gases.find((g) => !used.has(g.id)) || gases[0];
-    workerRows.push({ gasId: nextGas ? nextGas.id : '', fullQty: 1, emptyReturn: 1 });
+    workerRows.push({ gasId: nextGas ? nextGas.id : '', fullQty: 1, emptyReturn: 1, voucherMode: 'none', voucherQty: 0, voucherNo: '' });
     renderWorkerRows(true);
   });
 
@@ -535,19 +600,31 @@
     if (!isValidPhone(phone)) return DDCStore.showToast('Vui lòng nhập số điện thoại hợp lệ (10–11 số).', 'error');
     if (!department) return DDCStore.showToast('Vui lòng chọn hoặc nhập bộ phận.', 'error');
 
-    // Merge duplicate gas rows cleanly and validate
+    // Merge duplicate gas rows cleanly and preserve per-line voucher choices
     const mergedMap = new Map();
+    const globalVoucherNo = voucherNoInput.value.trim().toUpperCase();
     for (const r of workerRows) {
       if (!r.gasId) continue;
       const f = Math.min(500, Math.max(0, parseInt(r.fullQty, 10) || 0));
       const e = Math.min(500, Math.max(0, parseInt(r.emptyReturn, 10) || 0));
       if (f === 0 && e === 0) continue;
+      const vMode = f === 0 ? 'none' : (r.voucherMode || (globalVoucherNo ? 'new' : 'none'));
+      const vQty = vMode === 'new' ? Math.max(1, parseInt(r.voucherQty, 10) || f) : 0;
+      const vNo = vMode === 'new' ? ((r.voucherNo || globalVoucherNo || '').trim().toUpperCase()) : (vMode !== 'none' ? vMode : '');
       if (mergedMap.has(r.gasId)) {
         const cur = mergedMap.get(r.gasId);
         cur.fullQty += f;
         cur.emptyReturn += e;
+        if (vMode === 'new') cur.voucherQty = (cur.voucherQty || 0) + vQty;
       } else {
-        mergedMap.set(r.gasId, { gasId: r.gasId, fullQty: f, emptyReturn: e });
+        mergedMap.set(r.gasId, {
+          gasId: r.gasId,
+          fullQty: f,
+          emptyReturn: e,
+          voucherMode: vMode,
+          voucherQty: vQty,
+          voucherNo: vNo
+        });
       }
     }
     const validItems = Array.from(mergedMap.values());

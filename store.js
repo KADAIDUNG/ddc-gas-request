@@ -538,6 +538,7 @@
         : Array.from(new Set([...(serverState.departments || []), ...(localState.departments || [])])),
       requests: mergeById(serverState.requests, localState.requests),
       transactions: mergeTransactionsSafe(serverState.transactions, localState.transactions),
+      vouchers: mergeById(serverState.vouchers, localState.vouchers),
       zaloLogs: mergeById(serverState.zaloLogs, localState.zaloLogs).slice(0, 60),
       auditLogs: mergeById(serverState.auditLogs, localState.auditLogs).slice(0, 200),
       physicalCounts: mergePhysicalCounts(serverState.physicalCounts, localState.physicalCounts),
@@ -1227,6 +1228,56 @@
     return { ok: true, urls: uploadedUrls };
   }
 
+  /* ================= v4 VOUCHER LEDGER & ALLOCATION ENGINE ================= */
+  function getTxDebt(tx) {
+    if (!tx) return 0;
+    if (tx.type === 'supplier' || tx.type === 'adjustment' || tx.type === 'internal_extra') return 0;
+    const issued = tx.fullDelta < 0 ? Math.abs(safeNum(tx.fullDelta)) : 0;
+    if (issued === 0) return 0;
+    if (Array.isArray(tx.allocations) && tx.allocations.length > 0) {
+      const allocated = tx.allocations.reduce((s, a) => s + Math.max(0, safeNum(a.qty)), 0);
+      return Math.max(0, issued - allocated);
+    }
+    return tx.voucherStatus === 'completed' ? 0 : issued;
+  }
+
+  function getVoucherUsed(state, voucherId, gasId) {
+    if (!state || !voucherId) return 0;
+    let total = 0;
+    for (const tx of (state.transactions || [])) {
+      if (!tx || String(tx.gasId) !== String(gasId)) continue;
+      if (!Array.isArray(tx.allocations)) continue;
+      for (const a of tx.allocations) {
+        if (a && a.voucherId === voucherId) total += Math.max(0, safeNum(a.qty));
+      }
+    }
+    return total;
+  }
+
+  function getVoucherLeft(state, voucher, gasId) {
+    if (!voucher || !voucher.lines) return 0;
+    const cap = Math.max(0, safeNum(voucher.lines[gasId]));
+    return Math.max(0, cap - getVoucherUsed(state, voucher.id, gasId));
+  }
+
+  function voucherHasRemaining(state, voucher) {
+    if (!voucher || !voucher.lines) return false;
+    return Object.keys(voucher.lines).some((gId) => getVoucherLeft(state, voucher, gId) > 0);
+  }
+
+  function getAvailableVouchers(state, gasId, unit = '') {
+    if (!state || !Array.isArray(state.vouchers)) return [];
+    return state.vouchers.filter((v) => {
+      if (!v || v.handedOverAt) return false;
+      if (unit && v.unit && v.unit !== unit) return false;
+      return getVoucherLeft(state, v, gasId) > 0;
+    });
+  }
+
+  function isValidVoucherId(id) {
+    return /^[A-Z0-9][A-Z0-9./_-]{0,27}$/.test(String(id || '').trim().toUpperCase());
+  }
+
   global.DDCStore = {
     todayISO,
     nowTimeHM,
@@ -1238,6 +1289,12 @@
     nextId,
     getGasById,
     computeStockOnDate,
+    getTxDebt,
+    getVoucherUsed,
+    getVoucherLeft,
+    voucherHasRemaining,
+    getAvailableVouchers,
+    isValidVoucherId,
     buildZaloMessage,
     dispatchZaloNotification,
     uploadPhotosToDrive,
