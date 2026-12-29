@@ -956,14 +956,34 @@
     exchangeLabel,
     hasVoucher,
     voucherNo,
+    isPreCreatedVoucher,
     photoCount,
     supplierItems,
     productionItems,
+    missingVoucherSummary,
     txId,
     requestId,
     timeStr,
     dateStr
   }) {
+    if (requestType === 'missing_voucher_summary' && missingVoucherSummary) {
+      const lines = [
+        `📋 [TỔNG HỢP THIẾU PHIẾU CUỐI NGÀY — DDC GAS CONTROL]`,
+        `📅 Ngày: ${dateStr || formatDateVN(todayISO())} · Lúc ${timeStr || nowTimeHM()}`,
+        `────────────────────`
+      ];
+      if (!missingVoucherSummary.groups || !missingVoucherSummary.groups.length) {
+        lines.push(`✅ Hôm nay không còn giao dịch nào thiếu phiếu!`);
+      } else {
+        lines.push(`⚠️ Tổng cộng: ${missingVoucherSummary.totalCount} lượt chưa đủ phiếu`);
+        for (const g of missingVoucherSummary.groups) {
+          lines.push(`• ${g.unit} — ${g.gasName}: ${g.count} lượt (${g.totalQty} ${g.unitLabel || 'chai'})`);
+        }
+        lines.push(`👉 Đề nghị các tổ sớm bổ sung phiếu xuất kho về kho khí.`);
+      }
+      return lines.join('\n');
+    }
+
     if (requestType === 'supplier' && Array.isArray(supplierItems) && supplierItems.length) {
       const lines = [
         `🚚 [THÔNG BÁO NHẬP KHÍ NCC — DDC GAS CONTROL]`,
@@ -988,7 +1008,7 @@
 
     const lines = [
       `📢 [THÔNG BÁO ĐỔI / CẤP KHÍ — DDC GAS CONTROL]`,
-      `✅ Đã duyệt${exchangeLabel ? ` · ${exchangeLabel}` : ''}`,
+      `✅ Đã duyệt${exchangeLabel ? ` · ${exchangeLabel}` : ''}${isPreCreatedVoucher ? ' · Phiếu lập trước' : ''}`,
       `────────────────────`,
       `👤 Người đổi khí: ${requesterName}${phone ? ` (${phone})` : ''}`,
       `🏭 Bộ phận: ${department}`
@@ -1007,7 +1027,7 @@
     }
 
     if (voucherNo) {
-      lines.push(`📄 Số phiếu YC xuất kho: ${voucherNo}`);
+      lines.push(`📄 Số phiếu YC xuất kho: ${voucherNo}${isPreCreatedVoucher ? ' (Phiếu lập trước)' : ''}`);
     } else if (hasVoucher === false) {
       lines.push(`📄 Phiếu YC xuất kho: Chưa có (nợ phiếu)`);
     }

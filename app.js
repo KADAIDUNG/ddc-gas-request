@@ -558,6 +558,8 @@
     const detected = detectExchangeInfoFromRows(validItems);
     const isReturnOnly = detected.code === 'return_only';
     const voucherNo = isReturnOnly ? '' : voucherNoInput.value.trim();
+    const preCreatedCb = document.getElementById('req-precreated-voucher');
+    const isPreCreatedVoucher = !isReturnOnly && Boolean(preCreatedCb && preCreatedCb.checked);
 
     isSubmitting = true;
     submitBtn.disabled = true;
@@ -604,6 +606,7 @@
         exchangeLabel: validItems.length > 1 ? `${detected.label} (${validItems.length} loại)` : detected.label,
         hasVoucher: isReturnOnly ? null : Boolean(voucherNo),
         voucherNo,
+        isPreCreatedVoucher,
         photos: finalPhotos,
         photosSavedAt: finalPhotos.length ? nowIso : null,
         note,
@@ -642,6 +645,7 @@
       renderPhotoPreviews();
       noteInput.value = '';
       voucherNoInput.value = '';
+      if (preCreatedCb) preCreatedCb.checked = false;
       workerRows = state.gases[0] ? [{ gasId: state.gases[0].id, fullQty: 1, emptyReturn: 1 }] : [];
       renderWorkerRows(true);
 
